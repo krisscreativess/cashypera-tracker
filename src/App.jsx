@@ -106,7 +106,9 @@ export default function App() {
   const resetAllData = () => {
     const confirmed = window.confirm("Reset all CashyPera data in this browser? This will permanently delete your saved transactions, savings goals, and budgets. This cannot be undone.");
     if (!confirmed) return;
-    ["cashypera-transactions", "cashypera-savings", "cashypera-budgets"].forEach(key => localStorage.removeItem(key));
+    localStorage.setItem("cashypera-transactions", "[]");
+    localStorage.setItem("cashypera-savings", "[]");
+    localStorage.setItem("cashypera-budgets", "[]");
     setTransactions([]);
     setSavingsGoals([]);
     setBudgets([]);
