@@ -43,7 +43,7 @@ export default function App() {
   const totals = useMemo(() => transactions.reduce((a, t) => {
     a[t.type] += Number(t.amount); return a;
   }, { income: 0, expense: 0 }), [transactions]);
-  const balance = 1250 + totals.income - totals.expense;
+  const balance = totals.income - totals.expense;
   const filtered = transactions.filter(t => (t.title + t.category).toLowerCase().includes(query.toLowerCase()));
   const monthlyCashFlow = useMemo(() => {
     const now = new Date();
@@ -146,7 +146,7 @@ export default function App() {
       <section className="welcome-row"><div><p className="muted">Here's what's happening with your money.</p></div><button className="primary-button" onClick={() => active === "Savings goals" ? setShowSavingsForm(true) : setShowForm(true)}><Plus size={17}/> {active === "Savings goals" ? "New savings goal" : "Add transaction"}</button></section>
       {active === "Overview" || active === "Reports" ? <>
         <section className="summary-grid">
-          <article className="summary-card balance-card"><div className="card-top"><span>Total balance</span><span className="card-icon navy"><Wallet size={18}/></span></div><strong>{money(balance, currency)}</strong><div className="card-foot"><span className="positive"><TrendingUp size={14}/> Your money at a glance</span><span className="subtle">Demo starting balance included</span></div></article>
+          <article className="summary-card balance-card"><div className="card-top"><span>Total balance</span><span className="card-icon navy"><Wallet size={18}/></span></div><strong>{money(balance, currency)}</strong><div className="card-foot"><span className="positive"><TrendingUp size={14}/> Your money at a glance</span><span className="subtle">Calculated from recorded transactions</span></div></article>
           <article className="summary-card"><div className="card-top"><span>Total income</span><span className="card-icon green"><ArrowDownLeft size={18}/></span></div><strong>{money(totals.income, currency)}</strong><div className="card-foot"><span className="positive"><TrendingUp size={14}/> Money in</span><span className="subtle">All recorded income</span></div></article>
           <article className="summary-card"><div className="card-top"><span>Total expenses</span><span className="card-icon coral"><ArrowUpRight size={18}/></span></div><strong>{money(totals.expense, currency)}</strong><div className="card-foot"><span className="negative"><TrendingDown size={14}/> Money out</span><span className="subtle">All recorded expenses</span></div></article>
         </section>
