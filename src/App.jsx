@@ -73,6 +73,8 @@ export default function App() {
   const dashboardBudgetPercent = dashboardBudgetPlanned > 0 ? Math.min(100, dashboardBudgetSpent / dashboardBudgetPlanned * 100) : 0;
   const saveBudget = (e) => {
     e.preventDefault();
+    const duplicate = budgets.some(b => b.month === budgetMonth && b.category === budgetForm.category && b.id !== editingBudgetId);
+    if (duplicate) { alert("A budget for this category already exists for the selected month. Edit the existing one instead."); return; }
     const record = { id: editingBudgetId || Date.now(), month: budgetMonth, category: budgetForm.category, amount: Number(budgetForm.amount) };
     const next = editingBudgetId ? budgets.map(b => b.id === editingBudgetId ? record : b) : [...budgets, record];
     setBudgets(next);
