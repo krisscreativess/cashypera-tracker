@@ -36,6 +36,21 @@ export default function App() {
   }, { income: 0, expense: 0 }), [transactions]);
   const balance = 1250 + totals.income - totals.expense;
   const filtered = transactions.filter(t => (t.title + t.category).toLowerCase().includes(query.toLowerCase()));
+  const monthlyCashFlow = useMemo(() => {
+    const now = new Date();
+    const months = Array.from({ length: 6 }, (_, index) => {
+      const date = new Date(now.getFullYear(), now.getMonth() - 5 + index, 1);
+      return { key: `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`, label: date.toLocaleDateString(undefined, { month: "short" }), income: 0, expense: 0 };
+    });
+    const byMonth = new Map(months.map(month => [month.key, month]));
+    transactions.forEach(transaction => {
+      const month = byMonth.get(String(transaction.date).slice(0, 7));
+      if (month && (transaction.type === "income" || transaction.type === "expense")) month[transaction.type] += Number(transaction.amount) || 0;
+    });
+    return months;
+  }, [transactions]);
+  const chartMax = Math.max(100, ...monthlyCashFlow.flatMap(month => [month.income, month.expense])) * 1.15;
+  const compactMoney = value => new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(value);
   const save = (e) => {
     e.preventDefault();
     const next = [{ ...form, id: Date.now(), amount: Number(form.amount) }, ...transactions];
@@ -64,6 +79,30 @@ export default function App() {
         </section>
         <section className="content-grid"><article className="panel transactions-panel"><div className="panel-heading"><div><h2>Recent transactions</h2><p>Your latest money movements</p></div><button className="text-button" onClick={() => setActive("Transactions")}>View all <ArrowUpRight size={14}/></button></div><div className="transaction-list">{transactions.slice(0,5).map(t => <div className="transaction-row" key={t.id}><div className={t.type === "income" ? "transaction-icon income-bg" : "transaction-icon expense-bg"}>{t.type === "income" ? <ArrowDownLeft size={17}/> : <ArrowUpRight size={17}/>}</div><div className="transaction-info"><strong>{t.title}</strong><span>{t.category} · {new Date(t.date + "T00:00:00").toLocaleDateString()}</span></div><strong className={t.type === "income" ? "amount-in" : "amount-out"}>{t.type === "income" ? "+" : "−"}{money(t.amount, currency)}</strong></div>)}</div></article>
         <article className="panel budget-panel"><div className="panel-heading"><div><h2>Monthly budget</h2><p>A simple spending snapshot</p></div><span className="soft-pill">This month</span></div><div className="budget-total"><strong>{money(740, currency)}</strong><span>of {money(1500, currency)} planned</span></div><div className="progress-track"><div className="progress-fill" style={{width:"49.3%"}}/></div><div className="budget-legend"><span><i className="dot coral-dot"/>Spent</span><strong>49%</strong></div><div className="budget-note"><PiggyBank size={18}/><span>You have <strong>{money(760, currency)}</strong> left in your monthly plan.</span></div><button className="outline-button" onClick={() => setActive("Budgets")}>Manage budgets <ArrowUpRight size={14}/></button></article></section>
+        <section className="panel cashflow-panel">
+          <div className="panel-heading"><div><h2>Income vs. expenses</h2><p>Your monthly cash flow over the last 6 months</p></div><span className="soft-pill">6-month view</span></div>
+          <div className="chart-legend"><span><i className="dot income-dot"/>Income</span><span><i className="dot expense-dot"/>Expenses</span></div>
+          <div className="cashflow-chart">
+            <svg viewBox="0 0 720 220" role="img" aria-label="Bar chart comparing monthly income and expenses for the last six months">
+              {[0, 1, 2, 3].map(step => {
+                const y = 170 - step * 50;
+                const value = chartMax * step / 3;
+                return <g key={step}><line x1="48" y1={y} x2="705" y2={y} className="chart-gridline"/><text x="39" y={y + 4} textAnchor="end" className="chart-axis-label">{compactMoney(value)}</text></g>;
+              })}
+              {monthlyCashFlow.map((month, index) => {
+                const center = 101 + index * 109;
+                const incomeHeight = month.income / chartMax * 150;
+                const expenseHeight = month.expense / chartMax * 150;
+                return <g key={month.key}>
+                  <rect x={center - 25} y={170 - incomeHeight} width="21" height={incomeHeight} rx="5" className="chart-income-bar"><title>{month.label}: income {money(month.income, currency)}</title></rect>
+                  <rect x={center + 4} y={170 - expenseHeight} width="21" height={expenseHeight} rx="5" className="chart-expense-bar"><title>{month.label}: expenses {money(month.expense, currency)}</title></rect>
+                  <text x={center} y="198" textAnchor="middle" className="chart-month-label">{month.label}</text>
+                </g>;
+              })}
+            </svg>
+          </div>
+          <p className="chart-footnote">Based on transactions saved in this browser. Add transactions to build your monthly picture.</p>
+        </section>
         <section className="panel insight-panel"><div className="insight-icon"><ChartNoAxesCombined size={19}/></div><div><strong>Your financial picture is taking shape</strong><p>Add your real transactions to see useful spending insights and reports here.</p></div><span className="insight-tag">A fresh start</span></section>
       </> : active === "Transactions" ? <section className="panel full-panel"><div className="panel-heading"><div><h2>All transactions</h2><p>Keep track of every peso, dollar, or euro.</p></div><button className="primary-button small" onClick={() => setShowForm(true)}><Plus size={16}/> Add new</button></div><div className="search-box"><Search size={17}/><input placeholder="Search transactions..." value={query} onChange={e => setQuery(e.target.value)}/></div>{filtered.map(t => <div className="transaction-row" key={t.id}><div className={t.type === "income" ? "transaction-icon income-bg" : "transaction-icon expense-bg"}>{t.type === "income" ? <ArrowDownLeft size={17}/> : <ArrowUpRight size={17}/>}</div><div className="transaction-info"><strong>{t.title}</strong><span>{t.category} · {new Date(t.date + "T00:00:00").toLocaleDateString()}</span></div><strong className={t.type === "income" ? "amount-in" : "amount-out"}>{t.type === "income" ? "+" : "−"}{money(t.amount, currency)}</strong></div>)}{filtered.length === 0 && <p className="empty-state">No matching transactions yet.</p>}</section> : <section className="panel placeholder-panel"><div className="placeholder-icon">{active === "Budgets" ? <CircleDollarSign/> : active === "Savings goals" ? <PiggyBank/> : <Settings/>}</div><h2>{active} are coming together</h2><p>This section is planned for the next build milestone. Your dashboard and transaction tracker are ready to explore.</p><button className="outline-button" onClick={() => setActive("Overview")}>Back to overview</button></section>}
       <footer>© 2026 <strong>Kris Creatives</strong> · CashyPera Tracker <span>Designed to make money feel simpler.</span></footer>
