@@ -111,9 +111,12 @@ export default function App() {
     return months;
   }, [transactions]);
   const monthlyBalanceTrend = monthlyCashFlow.map(month => {
-    const monthEnd = month.key === currentMonth
-      ? new Date().toISOString().slice(0, 10)
-      : new Date(Number(month.key.slice(0, 4)), Number(month.key.slice(5, 7)), 0).toISOString().slice(0, 10);
+    const today = new Date();
+    const todayKey = [today.getFullYear(), String(today.getMonth() + 1).padStart(2, "0"), String(today.getDate()).padStart(2, "0")].join("-");
+    const monthDate = new Date(Number(month.key.slice(0, 4)), Number(month.key.slice(5, 7)), 0);
+    const monthEnd = month.key === todayKey.slice(0, 7)
+      ? todayKey
+      : [monthDate.getFullYear(), String(monthDate.getMonth() + 1).padStart(2, "0"), String(monthDate.getDate()).padStart(2, "0")].join("-");
     const transactionTotals = transactions.filter(t => String(t.date) <= monthEnd).reduce((acc, t) => {
       acc[t.type] += Number(t.amount) || 0;
       return acc;
