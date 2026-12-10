@@ -149,7 +149,7 @@ export default function App() {
     return { key, label: new Date(key + "-01T00:00:00").toLocaleDateString(undefined, { month: "long" }), ...totals, netSavings, remaining: totals.income - totals.expense - netSavings };
   });
   const balance = totals.income - totals.expense - totalSaved;
-  const filtered = transactions.filter(t => (t.title + t.category).toLowerCase().includes(query.toLowerCase()));
+  const filtered = transactions.filter(t => t && (String(t.title ?? "") + " " + String(t.category ?? "")).toLowerCase().includes(query.trim().toLowerCase()));
   const reportTransactions = transactions.filter(t => t.date >= reportStart && t.date <= reportEnd);
   const reportTotals = reportTransactions.reduce((acc, t) => { acc[t.type] += Number(t.amount) || 0; return acc; }, { income: 0, expense: 0 });
   const reportCategories = Object.entries(reportTransactions.filter(t => t.type === "expense").reduce((acc, t) => { acc[t.category] = (acc[t.category] || 0) + Number(t.amount || 0); return acc; }, {})).sort((a, b) => b[1] - a[1]);
