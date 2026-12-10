@@ -10,6 +10,7 @@
     "deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {
+    "@supabase/supabase-js": "2.120.0",
     "@vitejs/plugin-react": "latest",
     "vite": "latest",
     "react": "latest",
