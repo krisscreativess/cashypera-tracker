@@ -50,3 +50,15 @@
 .savings-history-actions .text-button{font-size:11px}
 .delete-history-button{color:#c66a68}
 @media(max-width:480px){.savings-history-row{align-items:flex-start;flex-direction:column}.savings-history-actions{align-self:flex-end}}
+
+
+/* Transaction edit and delete controls */
+.transaction-row-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-shrink:0}
+.transaction-row-actions .text-button{font-size:10px}
+.delete-transaction-button{color:#c66a68}
+.transaction-row-actions button{padding:5px 2px}
+@media(max-width:520px){
+  .transaction-row{align-items:flex-start;flex-wrap:wrap}
+  .transaction-info{min-width:calc(100% - 50px)}
+  .transaction-row-actions{width:100%;justify-content:flex-end;padding-left:44px;gap:14px}
+}
