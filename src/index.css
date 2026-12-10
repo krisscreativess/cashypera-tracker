@@ -38,3 +38,15 @@
 .savings-history-row>div span{font-size:11px;color:#7a8290;overflow-wrap:anywhere}
 .savings-history-row>strong{font-size:12px;white-space:nowrap}
 @media(max-width:480px){.savings-actions{gap:6px}.savings-actions .text-button{margin-left:0}.savings-actions .primary-button,.savings-actions .outline-button{flex:1;justify-content:center}}
+
+
+/* Savings activity history controls */
+.savings-history-row{align-items:center}
+.savings-history-details{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
+.savings-history-details>strong:first-child{font-size:12px}
+.savings-history-details>span{font-size:11px;color:#7a8290;overflow-wrap:anywhere}
+.savings-history-details>.amount-in,.savings-history-details>.amount-out{font-size:11px}
+.savings-history-actions{display:flex;align-items:center;gap:10px;flex-shrink:0}
+.savings-history-actions .text-button{font-size:11px}
+.delete-history-button{color:#c66a68}
+@media(max-width:480px){.savings-history-row{align-items:flex-start;flex-direction:column}.savings-history-actions{align-self:flex-end}}
