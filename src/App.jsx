@@ -300,6 +300,33 @@ export default function App() {
     }
   };
 
+  const createSavingsGoalCompletionNotification = async (goal) => {
+    if (!user?.id || !goal?.id || Number(goal.target) <= 0 || Number(goal.saved || 0) < Number(goal.target)) return;
+    try {
+      const target = Number(goal.target);
+      const dedupeKey = `savings-goal:${goal.id}:completed:${target}`;
+      const { data: existing, error: existingError } = await supabase.from("notifications")
+        .select("id").eq("user_id", user.id).eq("dedupe_key", dedupeKey).maybeSingle();
+      if (existingError) throw existingError;
+      if (existing) return;
+      const { data: created, error: insertError } = await supabase.from("notifications").insert({
+        user_id: user.id,
+        title: "Savings goal completed!",
+        message: `Congratulations! You've reached your ${goal.name || "savings"} goal with ${money(Number(goal.saved || 0), currency)} saved out of ${money(target, currency)}.`,
+        type: "success",
+        dedupe_key: dedupeKey,
+        metadata: { goal_id: goal.id, goal_name: goal.name || "Savings goal", saved: Number(goal.saved || 0), target }
+      }).select().single();
+      if (insertError) {
+        if (insertError.code === "23505") return;
+        throw insertError;
+      }
+      setNotifications(current => [created, ...current.filter(item => item.id !== created.id)].slice(0, 30));
+    } catch (error) {
+      setCloudError(error.message || "Could not create a savings goal notification.");
+    }
+  };
+
   const saveBudget = (e) => {
     e.preventDefault();
     const category = budgetForm.category.trim();
@@ -353,7 +380,9 @@ export default function App() {
       if (editingSavingsGoalId !== null) {
         const { data, error } = await supabase.from("savings_goals").update({ name, target, target_date: savingForm.date || null }).eq("id", editingSavingsGoalId).select().single();
         if (error) throw error;
-        setSavingsGoals(current => current.map(goal => goal.id === data.id ? { ...goal, name: data.name, target: Number(data.target), date: data.target_date || "" } : goal));
+        const updatedGoal = { ...savingsGoals.find(goal => goal.id === data.id), name: data.name, target: Number(data.target), date: data.target_date || "" };
+        setSavingsGoals(current => current.map(goal => goal.id === data.id ? updatedGoal : goal));
+        await createSavingsGoalCompletionNotification(updatedGoal);
       } else {
         const initial = Number(savingForm.initial || 0);
         const { data, error } = await supabase.from("savings_goals").insert({ user_id: user.id, name, target, saved: initial, target_date: savingForm.date || null }).select().single();
@@ -365,6 +394,7 @@ export default function App() {
           goal.history = [{ id: activity.id, type: activity.type, amount: Number(activity.amount), date: activity.date, note: activity.note || "" }];
         }
         setSavingsGoals(current => [goal, ...current]);
+        await createSavingsGoalCompletionNotification(goal);
       }
       setSavingForm({ name: "", target: "", initial: "", date: "" }); setEditingSavingsGoalId(null); setShowSavingsForm(false);
     } catch (error) { setCloudError(error.message); }
@@ -415,10 +445,12 @@ export default function App() {
       }
       const { error: goalError } = await supabase.from("savings_goals").update({ saved: Math.max(0, nextSaved) }).eq("id", goal.id);
       if (goalError) throw goalError;
+      const updatedGoal = { ...goal, saved: Math.max(0, nextSaved) };
       setSavingsGoals(current => current.map(item => item.id === goal.id ? {
         ...item, saved: Math.max(0, nextSaved),
         history: editingEntry ? history.map(oldEntry => oldEntry.id === editingEntry.id ? entry : oldEntry) : [...history, entry]
       } : item));
+      await createSavingsGoalCompletionNotification(updatedGoal);
       setSavingsActivity(null);
       setSavingsActivityForm({ amount: "", date: new Date().toISOString().slice(0, 10), note: "" });
     } catch (error) { setCloudError(error.message); }
