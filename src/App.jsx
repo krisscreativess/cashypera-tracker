@@ -442,7 +442,7 @@ export default function App() {
         const { error } = await supabase.from(table).delete().eq("user_id", user.id);
         if (error) throw error;
       }
-      setTransactions([]); setSavingsGoals([]); setBudgets([]);
+      setTransactions([]); setSavingsGoals([]); setBudgets([]); setNotifications([]);
     setBudgetMonth(new Date().toISOString().slice(0, 7));
     setQuery("");
     setActive("Dashboard");
