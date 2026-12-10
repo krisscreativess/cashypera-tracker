@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "./AuthGate.jsx";
 import { supabase } from "./lib/supabase.js";
 import { Wallet, LayoutDashboard, ArrowLeftRight, PiggyBank, ChartNoAxesCombined, Settings, Plus, Search, Bell, ChevronDown, TrendingUp, TrendingDown, CircleDollarSign, Menu, X, ArrowUpRight, ArrowDownLeft, MoreHorizontal } from "lucide-react";
@@ -137,10 +137,10 @@ function AccountDataImport() {
 export default function App() {
   const { user, configured } = useAuth();
   const [currency, setCurrency] = useState("USD");
-  const [transactions, setTransactions] = useState(() => {
-    try { return JSON.parse(localStorage.getItem("cashypera-transactions")) || initialTransactions; }
-    catch { return initialTransactions; }
-  });
+  const [transactions, setTransactions] = useState([]);
+  const [cloudLoading, setCloudLoading] = useState(Boolean(configured && user));
+  const [cloudError, setCloudError] = useState("");
+  const [saving, setSaving] = useState(false);
   const [active, setActive] = useState("Dashboard");
   const [incomeView, setIncomeView] = useState("monthly");
   const [incomeMonth, setIncomeMonth] = useState(new Date().toISOString().slice(0, 7));
@@ -151,13 +151,13 @@ export default function App() {
   const [reportStart, setReportStart] = useState(new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10));
   const [reportEnd, setReportEnd] = useState(new Date().toISOString().slice(0, 10));
   const [showSavingsForm, setShowSavingsForm] = useState(false);
-  const [savingsGoals, setSavingsGoals] = useState(() => { try { return JSON.parse(localStorage.getItem("cashypera-savings")) || []; } catch { return []; } });
+  const [savingsGoals, setSavingsGoals] = useState([]);
   const [savingForm, setSavingForm] = useState({ name: "", target: "", initial: "", date: "" });
   const [editingSavingsGoalId, setEditingSavingsGoalId] = useState(null);
   const [savingsActivity, setSavingsActivity] = useState(null);
   const [savingsActivityForm, setSavingsActivityForm] = useState({ amount: "", date: new Date().toISOString().slice(0, 10), note: "" });
   const [historyGoalId, setHistoryGoalId] = useState(null);
-  const [budgets, setBudgets] = useState(() => { try { return JSON.parse(localStorage.getItem("cashypera-budgets")) || []; } catch { return []; } });
+  const [budgets, setBudgets] = useState([]);
   const [budgetMonth, setBudgetMonth] = useState(new Date().toISOString().slice(0, 7));
   const [showBudgetForm, setShowBudgetForm] = useState(false);
   const [editingBudgetId, setEditingBudgetId] = useState(null);
@@ -165,6 +165,69 @@ export default function App() {
   const [mobileNav, setMobileNav] = useState(false);
   const [query, setQuery] = useState("");
   const [form, setForm] = useState({ title: "", category: "Other", amount: "", type: "expense", date: new Date().toISOString().slice(0, 10) });
+
+  // All financial records are loaded from Supabase under the authenticated user's RLS scope.
+  useEffect(() => {
+    let activeLoad = true;
+    if (!configured || !user) {
+      setTransactions([]);
+      setSavingsGoals([]);
+      setBudgets([]);
+      setCloudLoading(false);
+      return () => { activeLoad = false; };
+    }
+    async function loadAccountData() {
+      setCloudLoading(true);
+      setCloudError("");
+      setTransactions([]);
+      setSavingsGoals([]);
+      setBudgets([]);
+      try {
+        const [txResult, goalResult, activityResult, budgetResult, settingsResult] = await Promise.all([
+          supabase.from("transactions").select("*").order("date", { ascending: false }),
+          supabase.from("savings_goals").select("*").order("created_at", { ascending: false }),
+          supabase.from("savings_activities").select("*").order("date", { ascending: false }),
+          supabase.from("budgets").select("*").order("month", { ascending: false }),
+          supabase.from("user_settings").select("*").maybeSingle()
+        ]);
+        for (const result of [txResult, goalResult, activityResult, budgetResult, settingsResult]) {
+          if (result.error) throw result.error;
+        }
+        if (!activeLoad) return;
+        const activitiesByGoal = new Map();
+        (activityResult.data || []).forEach(item => {
+          if (!activitiesByGoal.has(item.goal_id)) activitiesByGoal.set(item.goal_id, []);
+          activitiesByGoal.get(item.goal_id).push({ id: item.id, type: item.type, amount: Number(item.amount), date: item.date, note: item.note || "" });
+        });
+        setTransactions((txResult.data || []).map(item => ({
+          id: item.id, title: item.title, category: item.category, date: item.date,
+          amount: Number(item.amount), type: item.type
+        })));
+        setSavingsGoals((goalResult.data || []).map(item => ({
+          id: item.id, name: item.name, target: Number(item.target), saved: Number(item.saved),
+          date: item.target_date || "", history: activitiesByGoal.get(item.id) || []
+        })));
+        setBudgets((budgetResult.data || []).map(item => ({
+          id: item.id, month: item.month, category: item.category, amount: Number(item.amount)
+        })));
+        if (settingsResult.data?.currency) setCurrency(settingsResult.data.currency);
+        else await supabase.from("user_settings").upsert({ user_id: user.id, currency: "USD" }, { onConflict: "user_id" });
+      } catch (error) {
+        if (activeLoad) setCloudError(error.message || "Could not load your cloud data. Please refresh and try again.");
+      } finally {
+        if (activeLoad) setCloudLoading(false);
+      }
+    }
+    loadAccountData();
+    return () => { activeLoad = false; };
+  }, [configured, user?.id]);
+
+  useEffect(() => {
+    if (!configured || !user || cloudLoading) return;
+    supabase.from("user_settings").upsert({ user_id: user.id, currency }, { onConflict: "user_id" })
+      .then(({ error }) => { if (error) setCloudError(error.message); });
+  }, [currency, configured, user?.id, cloudLoading]);
+
 
   const totals = useMemo(() => transactions.reduce((a, t) => {
     a[t.type] += Number(t.amount); return a;
@@ -288,10 +351,24 @@ export default function App() {
     const category = budgetForm.category.trim();
     const duplicate = budgets.some(b => b.month === budgetMonth && normalizeCategory(b.category) === normalizeCategory(category) && b.id !== editingBudgetId);
     if (duplicate) { alert("A budget for this category already exists for the selected month. Edit the existing one instead."); return; }
-    const record = { id: editingBudgetId || Date.now(), month: budgetMonth, category, amount: Number(budgetForm.amount) };
-    const next = editingBudgetId ? budgets.map(b => b.id === editingBudgetId ? record : b) : [...budgets, record];
-    setBudgets(next);
-    localStorage.setItem("cashypera-budgets", JSON.stringify(next));
+    const save = async () => {
+      setSaving(true); setCloudError("");
+      try {
+        if (editingBudgetId) {
+          const { data, error } = await supabase.from("budgets").update({ month: budgetMonth, category, amount: Number(budgetForm.amount) }).eq("id", editingBudgetId).select().single();
+          if (error) throw error;
+          setBudgets(current => current.map(b => b.id === editingBudgetId ? { id: data.id, month: data.month, category: data.category, amount: Number(data.amount) } : b));
+        } else {
+          const { data, error } = await supabase.from("budgets").insert({ user_id: user.id, month: budgetMonth, category, amount: Number(budgetForm.amount) }).select().single();
+          if (error) throw error;
+          setBudgets(current => [...current, { id: data.id, month: data.month, category: data.category, amount: Number(data.amount) }]);
+        }
+        setBudgetForm({ category: "Food & groceries", amount: "" });
+        setEditingBudgetId(null); setShowBudgetForm(false);
+      } catch (error) { setCloudError(error.message); }
+      finally { setSaving(false); }
+    };
+    save(); return;
     setBudgetForm({ category: "Food & groceries", amount: "" });
     setEditingBudgetId(null);
     setShowBudgetForm(false);
@@ -301,30 +378,42 @@ export default function App() {
     setEditingBudgetId(budget.id);
     setShowBudgetForm(true);
   };
-  const deleteBudget = (id) => {
-    const next = budgets.filter(b => b.id !== id);
-    setBudgets(next);
-    localStorage.setItem("cashypera-budgets", JSON.stringify(next));
+  const deleteBudget = async (id) => {
+    if (!window.confirm("Delete this budget?")) return;
+    const { error } = await supabase.from("budgets").delete().eq("id", id);
+    if (error) { setCloudError(error.message); return; }
+    setBudgets(current => current.filter(b => b.id !== id));
   };
   const openEditSavingsGoal = (goal) => {
     setSavingForm({ name: goal.name || "", target: String(goal.target ?? ""), initial: "", date: goal.date || "" });
     setEditingSavingsGoalId(goal.id);
     setShowSavingsForm(true);
   };
-  const saveSavingsGoal = (e) => {
+  const saveSavingsGoal = async (e) => {
     e.preventDefault();
-    let next;
-    if (editingSavingsGoalId !== null) {
-      next = savingsGoals.map(goal => goal.id === editingSavingsGoalId ? { ...goal, name: savingForm.name.trim(), target: Number(savingForm.target), date: savingForm.date } : goal);
-    } else {
-      const goal = { id: Date.now(), name: savingForm.name.trim(), target: Number(savingForm.target), saved: Number(savingForm.initial || 0), date: savingForm.date, history: savingForm.initial ? [{ id: Date.now(), type: "contribution", amount: Number(savingForm.initial), date: new Date().toISOString().slice(0, 10), note: "Initial savings" }] : [] };
-      next = [goal, ...savingsGoals];
-    }
-    setSavingsGoals(next);
-    localStorage.setItem("cashypera-savings", JSON.stringify(next));
-    setSavingForm({ name: "", target: "", initial: "", date: "" });
-    setEditingSavingsGoalId(null);
-    setShowSavingsForm(false);
+    const name = savingForm.name.trim(), target = Number(savingForm.target);
+    if (!name || !Number.isFinite(target) || target <= 0) return;
+    setSaving(true); setCloudError("");
+    try {
+      if (editingSavingsGoalId !== null) {
+        const { data, error } = await supabase.from("savings_goals").update({ name, target, target_date: savingForm.date || null }).eq("id", editingSavingsGoalId).select().single();
+        if (error) throw error;
+        setSavingsGoals(current => current.map(goal => goal.id === data.id ? { ...goal, name: data.name, target: Number(data.target), date: data.target_date || "" } : goal));
+      } else {
+        const initial = Number(savingForm.initial || 0);
+        const { data, error } = await supabase.from("savings_goals").insert({ user_id: user.id, name, target, saved: initial, target_date: savingForm.date || null }).select().single();
+        if (error) throw error;
+        const goal = { id: data.id, name: data.name, target: Number(data.target), saved: Number(data.saved), date: data.target_date || "", history: [] };
+        if (initial > 0) {
+          const { data: activity, error: activityError } = await supabase.from("savings_activities").insert({ user_id: user.id, goal_id: data.id, type: "contribution", amount: initial, date: new Date().toISOString().slice(0,10), note: "Initial savings" }).select().single();
+          if (activityError) { await supabase.from("savings_goals").delete().eq("id", data.id); throw activityError; }
+          goal.history = [{ id: activity.id, type: activity.type, amount: Number(activity.amount), date: activity.date, note: activity.note || "" }];
+        }
+        setSavingsGoals(current => [goal, ...current]);
+      }
+      setSavingForm({ name: "", target: "", initial: "", date: "" }); setEditingSavingsGoalId(null); setShowSavingsForm(false);
+    } catch (error) { setCloudError(error.message); }
+    finally { setSaving(false); }
   };
   const openSavingsActivity = (goal, type) => {
     setSavingsActivity({ goalId: goal.id, type });
@@ -334,7 +423,7 @@ export default function App() {
     setSavingsActivity({ goalId: goal.id, type: entry.type, entryId: entry.id });
     setSavingsActivityForm({ amount: String(entry.amount), date: entry.date || new Date().toISOString().slice(0, 10), note: entry.note || "" });
   };
-  const saveSavingsActivity = (e) => {
+  const saveSavingsActivity = async (e) => {
     e.preventDefault();
     const amount = Number(savingsActivityForm.amount);
     const goal = savingsGoals.find(item => item.id === savingsActivity.goalId);
@@ -356,37 +445,51 @@ export default function App() {
       }
       nextSaved += savingsActivity.type === "contribution" ? amount : -amount;
     }
-    const entry = { id: editingEntry ? editingEntry.id : Date.now(), type: savingsActivity.type, amount, date: savingsActivityForm.date, note: savingsActivityForm.note.trim() };
-    const next = savingsGoals.map(item => item.id === goal.id ? {
-      ...item,
-      saved: Math.max(0, nextSaved),
-      history: editingEntry ? history.map(oldEntry => oldEntry.id === editingEntry.id ? entry : oldEntry) : [...history, entry]
-    } : item);
-    setSavingsGoals(next);
-    localStorage.setItem("cashypera-savings", JSON.stringify(next));
+    setSaving(true); setCloudError("");
+    try {
+      const entryPayload = { type: savingsActivity.type, amount, date: savingsActivityForm.date, note: savingsActivityForm.note.trim() };
+      let entry;
+      if (editingEntry) {
+        const { data, error } = await supabase.from("savings_activities").update(entryPayload).eq("id", editingEntry.id).select().single();
+        if (error) throw error;
+        entry = { id: data.id, type: data.type, amount: Number(data.amount), date: data.date, note: data.note || "" };
+      } else {
+        const { data, error } = await supabase.from("savings_activities").insert({ ...entryPayload, user_id: user.id, goal_id: goal.id }).select().single();
+        if (error) throw error;
+        entry = { id: data.id, type: data.type, amount: Number(data.amount), date: data.date, note: data.note || "" };
+      }
+      const { error: goalError } = await supabase.from("savings_goals").update({ saved: Math.max(0, nextSaved) }).eq("id", goal.id);
+      if (goalError) throw goalError;
+      setSavingsGoals(current => current.map(item => item.id === goal.id ? {
+        ...item, saved: Math.max(0, nextSaved),
+        history: editingEntry ? history.map(oldEntry => oldEntry.id === editingEntry.id ? entry : oldEntry) : [...history, entry]
+      } : item));
+    } catch (error) { setCloudError(error.message); }
+    finally { setSaving(false); }
     setSavingsActivity(null);
     setSavingsActivityForm({ amount: "", date: new Date().toISOString().slice(0, 10), note: "" });
   };
-  const deleteSavingsActivity = (goal, entry) => {
+  const deleteSavingsActivity = async (goal, entry) => {
     if (!window.confirm("Delete this savings activity? The goal balance will be adjusted automatically.")) return;
-    const next = savingsGoals.map(item => {
-      if (item.id !== goal.id) return item;
-      const adjustedSaved = Number(item.saved || 0) + (entry.type === "contribution" ? -Number(entry.amount || 0) : Number(entry.amount || 0));
-      return { ...item, saved: Math.max(0, adjustedSaved), history: (Array.isArray(item.history) ? item.history : []).filter(oldEntry => oldEntry.id !== entry.id) };
-    });
-    setSavingsGoals(next);
-    localStorage.setItem("cashypera-savings", JSON.stringify(next));
+    const adjustedSaved = Number(goal.saved || 0) + (entry.type === "contribution" ? -Number(entry.amount || 0) : Number(entry.amount || 0));
+    const { error: activityError } = await supabase.from("savings_activities").delete().eq("id", entry.id);
+    if (activityError) { setCloudError(activityError.message); return; }
+    const { error: goalError } = await supabase.from("savings_goals").update({ saved: Math.max(0, adjustedSaved) }).eq("id", goal.id);
+    if (goalError) { setCloudError(goalError.message); return; }
+    setSavingsGoals(current => current.map(item => item.id === goal.id ? { ...item, saved: Math.max(0, adjustedSaved), history: item.history.filter(oldEntry => oldEntry.id !== entry.id) } : item));
   };
-  const resetAllData = () => {
-    const confirmed = window.confirm("Reset all CashyPera data in this browser? This will permanently delete your saved transactions, savings goals, and budgets. This cannot be undone.");
+  const resetAllData = async () => {
+    const confirmed = window.confirm("Permanently delete all transactions, savings goals, savings activities, and budgets belonging to this signed-in account? Other accounts will not be affected. This cannot be undone.");
     if (!confirmed) return;
-    localStorage.setItem("cashypera-transactions", "[]");
-    localStorage.setItem("cashypera-savings", "[]");
-    localStorage.setItem("cashypera-budgets", "[]");
-    setTransactions([]);
-    setSavingsGoals([]);
-    setBudgets([]);
-    setCurrency("USD");
+    setSaving(true); setCloudError("");
+    try {
+      for (const table of ["savings_activities", "savings_goals", "transactions", "budgets"]) {
+        const { error } = await supabase.from(table).delete().eq("user_id", user.id);
+        if (error) throw error;
+      }
+      await supabase.from("user_settings").upsert({ user_id: user.id, currency: "USD" }, { onConflict: "user_id" });
+      setTransactions([]); setSavingsGoals([]); setBudgets([]);
+      setCurrency("USD");
     setBudgetMonth(new Date().toISOString().slice(0, 7));
     setQuery("");
     setActive("Dashboard");
@@ -397,6 +500,8 @@ export default function App() {
     setForm({ title: "", category: "Other", amount: "", type: "expense", date: new Date().toISOString().slice(0, 10) });
     setSavingForm({ name: "", target: "", initial: "", date: "" });
     setBudgetForm({ category: "Food & groceries", amount: "" });
+    } catch (error) { setCloudError(error.message); }
+    finally { setSaving(false); }
   };
   const openEditTransaction = (transaction) => {
     setForm({ title: transaction.title || "", category: transaction.category || "Other", amount: String(transaction.amount ?? ""), type: transaction.type || "expense", date: transaction.date || new Date().toISOString().slice(0, 10) });
@@ -408,35 +513,35 @@ export default function App() {
     setEditingTransactionId(null);
     setForm({ title: "", category: "Other", amount: "", type: "expense", date: new Date().toISOString().slice(0, 10) });
   };
-  const deleteTransaction = (id) => {
+  const deleteTransaction = async (id) => {
     if (!window.confirm("Delete this transaction? This will update your balance, budgets, and reports.")) return;
-    const next = transactions.filter(transaction => transaction.id !== id);
-    setTransactions(next);
-    localStorage.setItem("cashypera-transactions", JSON.stringify(next));
+    const { error } = await supabase.from("transactions").delete().eq("id", id);
+    if (error) { setCloudError(error.message); return; }
+    setTransactions(current => current.filter(transaction => transaction.id !== id));
   };
-  const save = (e) => {
+  const save = async (e) => {
     e.preventDefault();
     const amount = Number(form.amount);
     if (!Number.isFinite(amount) || amount <= 0) return;
-    const next = editingTransactionId !== null
-      ? transactions.map(transaction => transaction.id === editingTransactionId ? { ...form, id: transaction.id, amount } : transaction)
-      : [{ ...form, id: Date.now(), amount }, ...transactions];
-    setTransactions(next);
-    localStorage.setItem("cashypera-transactions", JSON.stringify(next));
-    closeTransactionForm();
+    setSaving(true); setCloudError("");
+    try {
+      const payload = { title: form.title.trim(), category: form.category, amount, type: form.type, date: form.date };
+      if (editingTransactionId !== null) {
+        const { data, error } = await supabase.from("transactions").update(payload).eq("id", editingTransactionId).select().single();
+        if (error) throw error;
+        setTransactions(current => current.map(transaction => transaction.id === data.id ? { ...payload, id: data.id } : transaction));
+      } else {
+        const { data, error } = await supabase.from("transactions").insert({ ...payload, user_id: user.id }).select().single();
+        if (error) throw error;
+        setTransactions(current => [{ ...payload, id: data.id }, ...current]);
+      }
+      closeTransactionForm();
+    } catch (error) { setCloudError(error.message); }
+    finally { setSaving(false); }
   };
 
-  if (configured && user && user.email?.toLowerCase() !== "krisscreativess@gmail.com") {
-    return <div style={{minHeight:"100vh",display:"grid",placeItems:"center",padding:24,background:"#F7F7F7",color:"#1F2A44"}}>
-      <section style={{width:"min(100%,480px)",padding:28,border:"1px solid #E5E5E5",borderRadius:20,background:"#fff",boxShadow:"0 12px 36px rgba(31,42,68,.08)"}}>
-        <div style={{fontSize:12,fontWeight:700,letterSpacing:1.2,color:"#FF6B6B"}}>CASHYPERA TRACKER</div>
-        <h1 style={{fontSize:24,margin:"10px 0"}}>Account data protection</h1>
-        <p style={{lineHeight:1.6}}>Cloud sync and separate account storage are not finished yet. To prevent another account from seeing the browser's shared financial records, access is temporarily paused for this account.</p>
-        <p style={{lineHeight:1.6,fontSize:14}}>Signed in as: <strong>{user.email}</strong></p>
-        <p style={{lineHeight:1.6,fontSize:14}}>Please sign out and use your main account, <strong>krisscreativess@gmail.com</strong>, until account isolation is completed. Your existing browser data has not been deleted.</p>
-      </section>
-    </div>;
-  }
+  if (cloudLoading) return <main className="auth-screen"><div className="auth-loading">Loading your private CashyPera data...</div></main>;
+  if (cloudError && !transactions.length && !savingsGoals.length && !budgets.length) return <main className="auth-screen"><section className="auth-card"><h1>We couldn't load your account data</h1><p className="auth-message error">{cloudError}</p><button className="primary-button" onClick={() => window.location.reload()}>Try again</button></section></main>;
 
   return <div className="app-shell">
     <aside className={`sidebar ${mobileNav ? "open" : ""}`}>
@@ -447,7 +552,8 @@ export default function App() {
     </aside>
     {mobileNav && <button className="scrim" aria-label="Close menu" onClick={() => setMobileNav(false)}/>}
     <main className="main-content">
-      <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setMobileNav(true)}><Menu/></button><div><span className="eyebrow">YOUR MONEY, MADE CLEAR</span><h1>{active}</h1></div></div><div className="top-actions"><label className="currency-select"><span>Currency</span><select value={currency} onChange={e => setCurrency(e.target.value)}><option value="USD">USD $</option><option value="PHP">PHP ₱</option><option value="EUR">EUR €</option><option value="GBP">GBP £</option><option value="JPY">JPY ¥</option><option value="AUD">AUD $</option><option value="CAD">CAD $</option><option value="SGD">SGD $</option></select><ChevronDown size={14}/></label><button className="icon-button" aria-label="Notifications"><Bell size={18}/><i/></button><div className="avatar top-avatar">KC</div></div></header>\n      <AccountDataImport/>
+      <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setMobileNav(true)}><Menu/></button><div><span className="eyebrow">YOUR MONEY, MADE CLEAR</span><h1>{active}</h1></div></div><div className="top-actions"><label className="currency-select"><span>Currency</span><select value={currency} onChange={e => setCurrency(e.target.value)}><option value="USD">USD $</option><option value="PHP">PHP ₱</option><option value="EUR">EUR €</option><option value="GBP">GBP £</option><option value="JPY">JPY ¥</option><option value="AUD">AUD $</option><option value="CAD">CAD $</option><option value="SGD">SGD $</option></select><ChevronDown size={14}/></label><button className="icon-button" aria-label="Notifications"><Bell size={18}/><i/></button><div className="avatar top-avatar">KC</div></div></header>\n      {cloudError && <div role="alert" className="auth-message error" style={{margin:"12px 24px"}}>{cloudError}</div>}
+      <AccountDataImport/>
       <section className="welcome-row"><div><p className="muted">{active === "Dashboard" ? "Here's what's happening with your money." : active === "Transactions" ? "Review and manage your income and expenses." : active === "Income" ? "Track your monthly earnings and yearly financial picture." : active === "Reports" ? "Understand your cash flow and spending patterns." : "Manage your money with clarity."}</p></div>{active === "Transactions" && <div className="add-menu-wrap"><button className="primary-button" onClick={() => setShowAddMenu(!showAddMenu)}><Plus size={17}/> Add <ChevronDown size={14}/></button>{showAddMenu && <div className="add-menu"><button onClick={() => {setEditingTransactionId(null);setForm({ title: "", category: "Other", amount: "", type: "expense", date: new Date().toISOString().slice(0, 10) });setShowForm(true);setShowAddMenu(false);}}><ArrowLeftRight size={16}/> Transaction</button><button onClick={() => {setShowBudgetForm(true);setEditingBudgetId(null);setBudgetForm({category:budgetCategories[0],amount:""});setShowAddMenu(false);}}><CircleDollarSign size={16}/> Budget</button><button onClick={() => {setShowSavingsForm(true);setShowAddMenu(false);}}><PiggyBank size={16}/> Savings goal</button></div>}</div>}</section>
       {active === "Dashboard" ? <>
         <section className="summary-grid">
@@ -519,12 +625,12 @@ export default function App() {
         <div className="budget-summary-grid"><article className="summary-card"><span>Planned budget</span><strong>{money(budgetTotals.planned,currency)}</strong></article><article className="summary-card"><span>Budgeted spending</span><strong>{money(budgetTotals.spent,currency)}</strong></article><article className="summary-card"><span>{budgetTotals.spent > budgetTotals.planned ? "Over budget" : "Budget remaining"}</span><strong>{money(Math.abs(budgetTotals.planned-budgetTotals.spent),currency)}</strong></article><article className="summary-card unbudgeted-summary-card"><span>Unbudgeted expenses</span><strong>{money(unbudgetedExpenseTotal,currency)}</strong><small>{unbudgetedExpenseTransactions.length} expense records</small></article></div>
         {budgetRows.length === 0 ? <div className="panel savings-empty"><div className="placeholder-icon"><CircleDollarSign/></div><h2>No budgets for this month yet</h2><p>Add spending limits for categories such as groceries, bills, or transport. Your expenses will update the progress automatically.</p><button className="primary-button" onClick={() => { setEditingBudgetId(null); setBudgetForm({ category: "Food & groceries", amount: "" }); setShowBudgetForm(true); }}><Plus size={16}/> Create first budget</button></div> : <div className="budget-category-list">{budgetRows.map(b => { const over = b.spent > b.amount; const warning = b.percent >= 80; return <article className="panel budget-category-card" key={b.id}><div className="budget-category-top"><div><h3>{b.category}</h3><p>{money(b.spent,currency)} spent of {money(b.amount,currency)}</p></div><div className="budget-row-actions"><span className={"budget-status " + (over ? "over" : warning ? "warning" : "ok")}>{over ? "Over limit" : warning ? "Almost used" : "On track"}</span><button className="text-button" onClick={() => editBudget(b)}>Edit</button><button className="text-button delete-budget" onClick={() => deleteBudget(b.id)}>Delete</button></div></div><div className="progress-track"><div className={"progress-fill " + (over ? "budget-over" : warning ? "budget-warning" : "")} style={{width: Math.min(100,b.percent) + "%"}}/></div><div className="budget-row-foot"><span>{b.percent.toFixed(0)}% used</span><strong>{over ? money(b.spent-b.amount,currency) + " over" : money(b.amount-b.spent,currency) + " left"}</strong></div></article>; })}</div>}
         {unbudgetedExpenseRows.length > 0 && <section className="panel unbudgeted-expenses-panel"><div className="panel-heading"><div><h2>Unbudgeted expenses</h2><p>Expenses in categories without a budget for {new Date(budgetMonth + "-01T00:00:00").toLocaleDateString(undefined,{month:"long",year:"numeric"})}.</p></div><strong className="unbudgeted-total">{money(unbudgetedExpenseTotal,currency)}</strong></div><div className="unbudgeted-expense-list">{unbudgetedExpenseRows.map(row => <div className="unbudgeted-expense-row" key={row.category}><div><strong>{row.category}</strong><span>{row.count} expense {row.count === 1 ? "record" : "records"}</span></div><strong>{money(row.amount,currency)}</strong><button type="button" className="text-button" onClick={() => { setEditingBudgetId(null); setBudgetForm({category:row.category,amount:""}); setShowBudgetForm(true); }}>Create budget</button></div>)}</div><p className="privacy-note">These expenses are already included in your Dashboard and Reports totals. They are shown here separately and are not counted twice.</p></section>}
-      </section> : active === "Transactions" ? <section className="panel full-panel"><div className="panel-heading"><div><h2>All transactions</h2><p>Keep track of every peso, dollar, or euro.</p></div></div><div className="search-box"><Search size={17}/><input placeholder="Search transactions..." value={query} onChange={e => setQuery(e.target.value)}/></div>{filtered.map(t => <div className="transaction-row" key={t.id}><div className={t.type === "income" ? "transaction-icon income-bg" : "transaction-icon expense-bg"}>{t.type === "income" ? <ArrowDownLeft size={17}/> : <ArrowUpRight size={17}/>}</div><div className="transaction-info"><strong>{t.title}</strong><span>{t.category} · {new Date(t.date + "T00:00:00").toLocaleDateString()}</span></div><div className="transaction-row-actions"><strong className={t.type === "income" ? "amount-in" : "amount-out"}>{t.type === "income" ? "+" : "−"}{money(t.amount, currency)}</strong><button type="button" className="text-button" aria-label={"Edit " + t.title} onClick={() => openEditTransaction(t)}>Edit</button><button type="button" className="text-button delete-transaction-button" aria-label={"Delete " + t.title} onClick={() => deleteTransaction(t.id)}>Delete</button></div></div>)}{filtered.length === 0 && <p className="empty-state">No matching transactions yet.</p>}</section> : active === "Settings" ? <section className="panel full-panel settings-page"><div className="panel-heading"><div><h2>Settings</h2><p>Manage your CashyPera Tracker preferences and saved data.</p></div></div><div className="settings-section"><div><h3>Reset all data</h3><p>Delete all locally saved transactions, savings goals, and budgets from this browser. Your currency preference will also return to USD. This action cannot be undone.</p></div><button className="danger-button" onClick={resetAllData}>Reset all data</button></div><p className="privacy-note">This prototype stores data in this browser only. Resetting data here does not affect other browsers or devices.</p></section> : <section className="panel placeholder-panel"><div className="placeholder-icon">{active === "Budgets" ? <CircleDollarSign/> : active === "Savings goals" ? <PiggyBank/> : <Settings/>}</div><h2>{active} are coming together</h2><p>This section is planned for the next build milestone. Your dashboard and transaction tracker are ready to explore.</p><button className="outline-button" onClick={() => setActive("Dashboard")}>Back to overview</button></section>}
+      </section> : active === "Transactions" ? <section className="panel full-panel"><div className="panel-heading"><div><h2>All transactions</h2><p>Keep track of every peso, dollar, or euro.</p></div></div><div className="search-box"><Search size={17}/><input placeholder="Search transactions..." value={query} onChange={e => setQuery(e.target.value)}/></div>{filtered.map(t => <div className="transaction-row" key={t.id}><div className={t.type === "income" ? "transaction-icon income-bg" : "transaction-icon expense-bg"}>{t.type === "income" ? <ArrowDownLeft size={17}/> : <ArrowUpRight size={17}/>}</div><div className="transaction-info"><strong>{t.title}</strong><span>{t.category} · {new Date(t.date + "T00:00:00").toLocaleDateString()}</span></div><div className="transaction-row-actions"><strong className={t.type === "income" ? "amount-in" : "amount-out"}>{t.type === "income" ? "+" : "−"}{money(t.amount, currency)}</strong><button type="button" className="text-button" aria-label={"Edit " + t.title} onClick={() => openEditTransaction(t)}>Edit</button><button type="button" className="text-button delete-transaction-button" aria-label={"Delete " + t.title} onClick={() => deleteTransaction(t.id)}>Delete</button></div></div>)}{filtered.length === 0 && <p className="empty-state">No matching transactions yet.</p>}</section> : active === "Settings" ? <section className="panel full-panel settings-page"><div className="panel-heading"><div><h2>Settings</h2><p>Manage your CashyPera Tracker preferences and saved data.</p></div></div><div className="settings-section"><div><h3>Reset all data</h3><p>Delete transactions, savings goals, savings activities, and budgets saved to your signed-in cloud account. Other accounts are not affected. This action cannot be undone.</p></div><button className="danger-button" onClick={resetAllData}>Reset all data</button></div><p className="privacy-note">Your records are private to this signed-in account and sync through Supabase.</p></section> : <section className="panel placeholder-panel"><div className="placeholder-icon">{active === "Budgets" ? <CircleDollarSign/> : active === "Savings goals" ? <PiggyBank/> : <Settings/>}</div><h2>{active} are coming together</h2><p>This section is planned for the next build milestone. Your dashboard and transaction tracker are ready to explore.</p><button className="outline-button" onClick={() => setActive("Dashboard")}>Back to overview</button></section>}
       <footer>© 2026 <strong>Kris Creatives</strong> · CashyPera Tracker <span>Designed to make money feel simpler.</span></footer>
     </main>
-    {showBudgetForm && <div className="modal-backdrop" onMouseDown={e => e.target === e.currentTarget && setShowBudgetForm(false)}><form className="transaction-modal" onSubmit={saveBudget}><div className="modal-heading"><div><span className="eyebrow">MONTHLY SPENDING PLAN</span><h2>{editingBudgetId ? "Edit category budget" : "Add category budget"}</h2></div><button type="button" className="icon-button" onClick={() => setShowBudgetForm(false)}><X/></button></div><label>Category<select value={budgetForm.category} onChange={e => setBudgetForm({...budgetForm,category:e.target.value})}>{budgetFormCategories.map(cat => <option key={cat} value={cat}>{cat}</option>)}</select></label><label>Monthly limit ({currency})<input required min="0.01" step="any" type="number" placeholder="e.g. 5000" value={budgetForm.amount} onChange={e => setBudgetForm({...budgetForm,amount:e.target.value})}/></label><p className="privacy-note">One budget per category per month. Actual expenses in this category and month will count toward this limit. Income and savings goals are excluded.</p><div className="modal-actions"><button type="button" className="outline-button" onClick={() => setShowBudgetForm(false)}>Cancel</button><button className="primary-button" type="submit">Save budget</button></div></form></div>}
-    {showSavingsForm && <div className="modal-backdrop" onMouseDown={e => e.target === e.currentTarget && setShowSavingsForm(false)}><form className="transaction-modal" onSubmit={saveSavingsGoal}><div className="modal-heading"><div><span className="eyebrow">PLAN YOUR FUTURE</span><h2>{editingSavingsGoalId !== null ? "Edit savings goal" : "Create savings goal"}</h2></div><button type="button" className="icon-button" onClick={() => { setShowSavingsForm(false); setEditingSavingsGoalId(null); setSavingForm({ name: "", target: "", initial: "", date: "" }); }}><X/></button></div><label>Goal name<input required maxLength="60" placeholder="e.g. Emergency fund" value={savingForm.name} onChange={e => setSavingForm({...savingForm,name:e.target.value})}/></label><div className="form-two"><label>Target amount ({currency})<input required min="0.01" step="any" type="number" placeholder="e.g. 30000" value={savingForm.target} onChange={e => setSavingForm({...savingForm,target:e.target.value})}/></label><label>Initial amount ({currency})<input min="0" step="any" type="number" placeholder="Optional" value={savingForm.initial} disabled={editingSavingsGoalId !== null} onChange={e => setSavingForm({...savingForm,initial:e.target.value})}/></label></div><label>Target date (optional)<input type="date" value={savingForm.date} onChange={e => setSavingForm({...savingForm,date:e.target.value})}/></label><div className="modal-actions"><button type="button" className="outline-button" onClick={() => setShowSavingsForm(false)}>Cancel</button><button className="primary-button" type="submit">{editingSavingsGoalId !== null ? "Save changes" : "Save goal"}</button></div><p className="privacy-note">Savings goals are stored separately from income and expense transactions in this browser. Cloud sync will be added later.</p></form></div>}
-    {savingsActivity && <div className="modal-backdrop" onMouseDown={e => e.target === e.currentTarget && setSavingsActivity(null)}><form className="transaction-modal" onSubmit={saveSavingsActivity}><div className="modal-heading"><div><span className="eyebrow">SAVINGS ACTIVITY</span><h2>{savingsActivity.entryId !== undefined ? "Edit savings activity" : savingsActivity.type === "withdrawal" ? "Withdraw from goal" : "Add to savings"}</h2><p>{savingsGoals.find(goal => goal.id === savingsActivity.goalId)?.name}</p></div><button type="button" className="icon-button" onClick={() => setSavingsActivity(null)}><X/></button></div><label>Amount ({currency})<input required min="0.01" step="any" type="number" autoFocus placeholder="Enter amount" value={savingsActivityForm.amount} onChange={e => setSavingsActivityForm({...savingsActivityForm,amount:e.target.value})}/></label><label>Date<input required type="date" value={savingsActivityForm.date} onChange={e => setSavingsActivityForm({...savingsActivityForm,date:e.target.value})}/></label><label>Note (optional)<input maxLength="100" placeholder="e.g. Monthly savings" value={savingsActivityForm.note} onChange={e => setSavingsActivityForm({...savingsActivityForm,note:e.target.value})}/></label><div className="modal-actions"><button type="button" className="outline-button" onClick={() => setSavingsActivity(null)}>Cancel</button><button className="primary-button" type="submit">{savingsActivity.entryId !== undefined ? "Save changes" : savingsActivity.type === "withdrawal" ? "Confirm withdrawal" : "Save contribution"}</button></div><p className="privacy-note">{savingsActivity.entryId !== undefined ? "Editing this entry will automatically recalculate the goal balance." : "This updates the goal's saved amount and records the activity in its history."}</p></form></div>}
-    {showForm && <div className="modal-backdrop" onMouseDown={e => e.target === e.currentTarget && setShowForm(false)}><form className="transaction-modal" onSubmit={save}><div className="modal-heading"><div><span className="eyebrow">MONEY MOVEMENT</span><h2>{editingTransactionId !== null ? "Edit transaction" : "Add transaction"}</h2></div><button type="button" className="icon-button" aria-label="Close transaction form" onClick={closeTransactionForm}><X/></button></div><div className="type-toggle"><button type="button" className={form.type === "expense" ? "selected expense-selected" : ""} onClick={() => setForm({...form,type:"expense"})}>Expense</button><button type="button" className={form.type === "income" ? "selected income-selected" : ""} onClick={() => setForm({...form,type:"income"})}>Income</button></div><label>Description<input required placeholder="e.g. Weekly groceries" value={form.title} onChange={e => setForm({...form,title:e.target.value})}/></label><div className="form-two"><label>Amount ({currency})<input required min="0.01" step="any" type="number" placeholder="0.00" value={form.amount} onChange={e => setForm({...form,amount:e.target.value})}/></label><label>Date<input required type="date" value={form.date} onChange={e => setForm({...form,date:e.target.value})}/></label></div><label>Category<select value={form.category} onChange={e => setForm({...form,category:e.target.value})}>{(form.type === "income" ? ["Salary","Side income","Business","Investments","Gifts","Other"] : ["Food & groceries","Bills & utilities","Transport","Shopping","Health","Entertainment","Other"]).map(c => <option key={c}>{c}</option>)}</select></label>{selectedExpenseHasNoBudget && <div className="unbudgeted-form-warning"><strong><span aria-hidden="true">⚠</span> No budget assigned</strong><p>You have not created a budget for <b>{form.category}</b> in {new Date(form.date + "T00:00:00").toLocaleDateString(undefined,{month:"long",year:"numeric"})}. This expense will still be saved and deducted from your balance, and it will appear under Unbudgeted Expenses in the Budget module.</p></div>}<div className="modal-actions"><button type="button" className="outline-button" onClick={closeTransactionForm}>Cancel</button><button className="primary-button" type="submit">{editingTransactionId !== null ? "Save changes" : "Save transaction"}</button></div><p className="privacy-note">Prototype note: transactions are currently saved in this browser only. Cloud sync and account sign-in will be added after database setup.</p></form></div>}
+    {showBudgetForm && <div className="modal-backdrop" onMouseDown={e => e.target === e.currentTarget && setShowBudgetForm(false)}><form className="transaction-modal" onSubmit={saveBudget}><div className="modal-heading"><div><span className="eyebrow">MONTHLY SPENDING PLAN</span><h2>{editingBudgetId ? "Edit category budget" : "Add category budget"}</h2></div><button type="button" className="icon-button" onClick={() => setShowBudgetForm(false)}><X/></button></div><label>Category<select value={budgetForm.category} onChange={e => setBudgetForm({...budgetForm,category:e.target.value})}>{budgetFormCategories.map(cat => <option key={cat} value={cat}>{cat}</option>)}</select></label><label>Monthly limit ({currency})<input required min="0.01" step="any" type="number" placeholder="e.g. 5000" value={budgetForm.amount} onChange={e => setBudgetForm({...budgetForm,amount:e.target.value})}/></label><p className="privacy-note">One budget per category per month. Actual expenses in this category and month will count toward this limit. Income and savings goals are excluded.</p><div className="modal-actions"><button type="button" className="outline-button" onClick={() => setShowBudgetForm(false)}>Cancel</button><button className="primary-button" type="submit" disabled={saving}>{saving ? "Saving..." : "Save budget"}</button></div></form></div>}
+    {showSavingsForm && <div className="modal-backdrop" onMouseDown={e => e.target === e.currentTarget && setShowSavingsForm(false)}><form className="transaction-modal" onSubmit={saveSavingsGoal}><div className="modal-heading"><div><span className="eyebrow">PLAN YOUR FUTURE</span><h2>{editingSavingsGoalId !== null ? "Edit savings goal" : "Create savings goal"}</h2></div><button type="button" className="icon-button" onClick={() => { setShowSavingsForm(false); setEditingSavingsGoalId(null); setSavingForm({ name: "", target: "", initial: "", date: "" }); }}><X/></button></div><label>Goal name<input required maxLength="60" placeholder="e.g. Emergency fund" value={savingForm.name} onChange={e => setSavingForm({...savingForm,name:e.target.value})}/></label><div className="form-two"><label>Target amount ({currency})<input required min="0.01" step="any" type="number" placeholder="e.g. 30000" value={savingForm.target} onChange={e => setSavingForm({...savingForm,target:e.target.value})}/></label><label>Initial amount ({currency})<input min="0" step="any" type="number" placeholder="Optional" value={savingForm.initial} disabled={editingSavingsGoalId !== null} onChange={e => setSavingForm({...savingForm,initial:e.target.value})}/></label></div><label>Target date (optional)<input type="date" value={savingForm.date} onChange={e => setSavingForm({...savingForm,date:e.target.value})}/></label><div className="modal-actions"><button type="button" className="outline-button" onClick={() => setShowSavingsForm(false)}>Cancel</button><button className="primary-button" type="submit" disabled={saving}>{saving ? "Saving..." : editingSavingsGoalId !== null ? "Save changes" : "Save goal"}</button></div><p className="privacy-note">Savings goals and their activity history are saved securely to your account.</p></form></div>}
+    {savingsActivity && <div className="modal-backdrop" onMouseDown={e => e.target === e.currentTarget && setSavingsActivity(null)}><form className="transaction-modal" onSubmit={saveSavingsActivity}><div className="modal-heading"><div><span className="eyebrow">SAVINGS ACTIVITY</span><h2>{savingsActivity.entryId !== undefined ? "Edit savings activity" : savingsActivity.type === "withdrawal" ? "Withdraw from goal" : "Add to savings"}</h2><p>{savingsGoals.find(goal => goal.id === savingsActivity.goalId)?.name}</p></div><button type="button" className="icon-button" onClick={() => setSavingsActivity(null)}><X/></button></div><label>Amount ({currency})<input required min="0.01" step="any" type="number" autoFocus placeholder="Enter amount" value={savingsActivityForm.amount} onChange={e => setSavingsActivityForm({...savingsActivityForm,amount:e.target.value})}/></label><label>Date<input required type="date" value={savingsActivityForm.date} onChange={e => setSavingsActivityForm({...savingsActivityForm,date:e.target.value})}/></label><label>Note (optional)<input maxLength="100" placeholder="e.g. Monthly savings" value={savingsActivityForm.note} onChange={e => setSavingsActivityForm({...savingsActivityForm,note:e.target.value})}/></label><div className="modal-actions"><button type="button" className="outline-button" onClick={() => setSavingsActivity(null)}>Cancel</button><button className="primary-button" type="submit" disabled={saving}>{saving ? "Saving..." : savingsActivity.entryId !== undefined ? "Save changes" : savingsActivity.type === "withdrawal" ? "Confirm withdrawal" : "Save contribution"}</button></div><p className="privacy-note">{savingsActivity.entryId !== undefined ? "Editing this entry will automatically recalculate the goal balance." : "This updates the goal's saved amount and records the activity in its history."}</p></form></div>}
+    {showForm && <div className="modal-backdrop" onMouseDown={e => e.target === e.currentTarget && setShowForm(false)}><form className="transaction-modal" onSubmit={save}><div className="modal-heading"><div><span className="eyebrow">MONEY MOVEMENT</span><h2>{editingTransactionId !== null ? "Edit transaction" : "Add transaction"}</h2></div><button type="button" className="icon-button" aria-label="Close transaction form" onClick={closeTransactionForm}><X/></button></div><div className="type-toggle"><button type="button" className={form.type === "expense" ? "selected expense-selected" : ""} onClick={() => setForm({...form,type:"expense"})}>Expense</button><button type="button" className={form.type === "income" ? "selected income-selected" : ""} onClick={() => setForm({...form,type:"income"})}>Income</button></div><label>Description<input required placeholder="e.g. Weekly groceries" value={form.title} onChange={e => setForm({...form,title:e.target.value})}/></label><div className="form-two"><label>Amount ({currency})<input required min="0.01" step="any" type="number" placeholder="0.00" value={form.amount} onChange={e => setForm({...form,amount:e.target.value})}/></label><label>Date<input required type="date" value={form.date} onChange={e => setForm({...form,date:e.target.value})}/></label></div><label>Category<select value={form.category} onChange={e => setForm({...form,category:e.target.value})}>{(form.type === "income" ? ["Salary","Side income","Business","Investments","Gifts","Other"] : ["Food & groceries","Bills & utilities","Transport","Shopping","Health","Entertainment","Other"]).map(c => <option key={c}>{c}</option>)}</select></label>{selectedExpenseHasNoBudget && <div className="unbudgeted-form-warning"><strong><span aria-hidden="true">⚠</span> No budget assigned</strong><p>You have not created a budget for <b>{form.category}</b> in {new Date(form.date + "T00:00:00").toLocaleDateString(undefined,{month:"long",year:"numeric"})}. This expense will still be saved and deducted from your balance, and it will appear under Unbudgeted Expenses in the Budget module.</p></div>}<div className="modal-actions"><button type="button" className="outline-button" onClick={closeTransactionForm}>Cancel</button><button className="primary-button" type="submit" disabled={saving}>{saving ? "Saving..." : editingTransactionId !== null ? "Save changes" : "Save transaction"}</button></div><p className="privacy-note">Transactions are saved securely to your signed-in account.</p></form></div>}
   </div>;
 }
