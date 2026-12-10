@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { useAuth } from "./AuthGate.jsx";
+import { supabase } from "./lib/supabase.js";
 import { Wallet, LayoutDashboard, ArrowLeftRight, PiggyBank, ChartNoAxesCombined, Settings, Plus, Search, Bell, ChevronDown, TrendingUp, TrendingDown, CircleDollarSign, Menu, X, ArrowUpRight, ArrowDownLeft, MoreHorizontal } from "lucide-react";
 
 const initialTransactions = [
@@ -20,6 +22,114 @@ const navItems = [
 ];
 
 const money = (amount, currency) => new Intl.NumberFormat(undefined, { style: "currency", currency, maximumFractionDigits: new Intl.NumberFormat(undefined, { style: "currency", currency }).resolvedOptions().maximumFractionDigits }).format(amount);
+
+
+function readLocalArray(key) {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) || "[]");
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
+
+function AccountDataImport() {
+  const { user, configured } = useAuth();
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (!configured || !user || user.email?.toLowerCase() !== "krisscreativess@gmail.com") return null;
+
+  const transactions = readLocalArray("cashypera-transactions");
+  const goals = readLocalArray("cashypera-savings");
+  const budgets = readLocalArray("cashypera-budgets");
+  const activityCount = goals.reduce((sum, goal) => sum + (Array.isArray(goal.history) ? goal.history.length : 0), 0);
+  const total = transactions.length + goals.length + budgets.length + activityCount;
+  const marker = "cashypera-imported:" + user.id;
+  if (localStorage.getItem(marker)) return null;
+  if (total === 0) return null;
+
+  async function importData() {
+    if (busy) return;
+    const confirmed = window.confirm(
+      "Import all " + total + " records currently in this browser into krisscreativess@gmail.com? This includes " +
+      transactions.length + " transactions, " + goals.length + " savings goals, " + activityCount +
+      " savings activities, and " + budgets.length + " budgets. The local copy will be kept."
+    );
+    if (!confirmed) return;
+    setBusy(true);
+    setError("");
+    setStatus("Checking the destination account...");
+    const transactionRows = transactions.map(item => ({
+      id: crypto.randomUUID(), user_id: user.id, title: String(item.title || "Untitled"),
+      category: String(item.category || "Other"), date: item.date, amount: Number(item.amount),
+      type: item.type === "income" ? "income" : "expense"
+    }));
+    const goalIdMap = new Map();
+    const goalRows = goals.map(goal => {
+      const id = crypto.randomUUID();
+      goalIdMap.set(String(goal.id), id);
+      return {
+        id, user_id: user.id, name: String(goal.name || "Savings goal"),
+        target: Number(goal.target || 0), saved: Number(goal.saved || 0),
+        target_date: goal.date || null
+      };
+    });
+    const activityRows = goals.flatMap(goal => (Array.isArray(goal.history) ? goal.history : []).map(entry => ({
+      id: crypto.randomUUID(), user_id: user.id, goal_id: goalIdMap.get(String(goal.id)),
+      type: entry.type === "withdrawal" ? "withdrawal" : "contribution",
+      amount: Number(entry.amount), date: entry.date, note: String(entry.note || "")
+    })));
+    const budgetRows = budgets.map(item => ({
+      id: crypto.randomUUID(), user_id: user.id, month: item.month,
+      category: String(item.category || "Other"), amount: Number(item.amount)
+    }));
+    const allRows = [...transactionRows, ...goalRows, ...activityRows, ...budgetRows];
+    try {
+      const tables = ["transactions", "savings_goals", "savings_activities", "budgets"];
+      for (const table of tables) {
+        const { count, error: checkError } = await supabase.from(table).select("id", { count: "exact", head: true });
+        if (checkError) throw checkError;
+        if ((count || 0) > 0) throw new Error("The destination account already contains data in " + table + ". Nothing was imported. Please stop here so existing cloud records are not mixed or duplicated.");
+      }
+      const inserted = [];
+      const batches = [
+        ["transactions", transactionRows],
+        ["savings_goals", goalRows],
+        ["budgets", budgetRows],
+        ["savings_activities", activityRows]
+      ];
+      for (const [table, rows] of batches) {
+        if (!rows.length) continue;
+        setStatus("Importing " + table.replaceAll("_", " ") + "...");
+        const { error: insertError } = await supabase.from(table).insert(rows);
+        if (insertError) throw insertError;
+        inserted.push([table, rows.map(row => row.id)]);
+      }
+      for (const [table, rows] of batches) {
+        if (!rows.length) continue;
+        const { count, error: verifyError } = await supabase.from(table).select("id", { count: "exact", head: true });
+        if (verifyError) throw verifyError;
+        if ((count || 0) !== rows.length) throw new Error("Verification did not match for " + table + ". Please contact support before trying again.");
+      }
+      localStorage.setItem(marker, new Date().toISOString());
+      setStatus("Import complete. " + total + " records were copied to this account. Your browser copy was kept unchanged.");
+    } catch (err) {
+      setError(err.message || "The import could not be completed.");
+      setStatus("");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section style={{margin:"16px 24px 0",padding:"18px 20px",border:"1px solid #B9A7FF",borderRadius:16,background:"#F7F4FF",color:"#1F2A44"}}>
+    <strong style={{display:"block",marginBottom:6}}>One-time data import for krisscreativess@gmail.com</strong>
+    <p style={{margin:"0 0 12px",fontSize:14}}>This browser currently contains {transactions.length} transactions, {goals.length} savings goals, {activityCount} savings activities, and {budgets.length} budgets. Import them into your main account. Your local copy will not be deleted.</p>
+    <button type="button" className="primary-button" onClick={importData} disabled={busy}>{busy ? "Importing..." : "Import current browser data"}</button>
+    {status && <p role="status" style={{margin:"10px 0 0",fontSize:13}}>{status}</p>}
+    {error && <p role="alert" style={{margin:"10px 0 0",fontSize:13,color:"#B42318"}}>{error}</p>}
+  </section>;
+}
 
 export default function App() {
   const [currency, setCurrency] = useState("USD");
@@ -312,7 +422,7 @@ export default function App() {
     closeTransactionForm();
   };
 
-  return <div className="app-shell">
+  return <div className="app-shell">\n    <AccountDataImport/>
     <aside className={`sidebar ${mobileNav ? "open" : ""}`}>
       <div className="brand"><div className="brand-mark"><Wallet size={22}/></div><div><strong>CashyPera</strong><small>by Kris Creatives</small></div><button className="mobile-close" onClick={() => setMobileNav(false)}><X/></button></div>
       <div className="workspace-label">WORKSPACE</div>
