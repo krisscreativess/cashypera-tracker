@@ -208,3 +208,13 @@
 .notification-empty span{max-width:230px;line-height:1.5}
 .notification-popover-footer{padding:10px 14px;text-align:center;border-top:1px solid #edf0f4;color:#a0a6b1;font-size:9px}
 @media(max-width:480px){.notification-popover{position:fixed;top:75px;right:10px;width:calc(100vw - 20px);max-height:calc(100vh - 90px)}.notification-list{max-height:calc(100vh - 190px)}}
+
+
+/* Ad placement preview slots — hidden automatically for lifetime Ad-Free accounts */
+.ad-placeholder{display:flex;align-items:center;gap:15px;min-height:86px;margin:16px 0;padding:15px 18px;border:1px dashed #cfd4df;border-radius:12px;background:linear-gradient(110deg,#fafbfe,#f5f6fa);color:#687184}
+.ad-placeholder-label{align-self:flex-start;padding:4px 7px;border-radius:5px;background:#eceff5;color:#7c8494;font-size:8px;font-weight:800;letter-spacing:.09em;white-space:nowrap}
+.ad-placeholder>div{min-width:0;flex:1}
+.ad-placeholder>div strong{display:block;color:#596274;font:700 12px Manrope;margin-bottom:4px}
+.ad-placeholder>div p{margin:0;color:#9299a6;font-size:10px;line-height:1.5}
+.ad-placeholder-placement{color:#a0a6b1;font-size:9px;white-space:nowrap}
+@media(max-width:480px){.ad-placeholder{align-items:flex-start;gap:9px;padding:12px}.ad-placeholder-placement{display:none}.ad-placeholder-label{font-size:7px}}
