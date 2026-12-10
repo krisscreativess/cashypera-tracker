@@ -238,6 +238,68 @@ export default function App() {
   const dashboardBudgetPlanned = dashboardBudgetRows.reduce((sum, b) => sum + Number(b.amount), 0);
   const dashboardBudgetSpent = dashboardBudgetRows.reduce((sum, b) => sum + transactions.filter(t => t.type === "expense" && t.category === b.category && String(t.date).slice(0, 7) === currentMonth).reduce((n, t) => n + Number(t.amount || 0), 0), 0);
   const dashboardBudgetPercent = dashboardBudgetPlanned > 0 ? Math.min(100, dashboardBudgetSpent / dashboardBudgetPlanned * 100) : 0;
+  const createBudgetThresholdNotifications = async (category, month) => {
+    if (!user?.id || !category || !month) return;
+    try {
+      const { data: monthBudgetRows, error: budgetError } = await supabase
+        .from("budgets").select("id,category,amount").eq("user_id", user.id).eq("month", month);
+      if (budgetError) throw budgetError;
+      const budget = (monthBudgetRows || []).find(item => normalizeCategory(item.category) === normalizeCategory(category));
+      if (!budget || Number(budget.amount) <= 0) return;
+
+      const [year, monthNumber] = month.split("-").map(Number);
+      const nextMonthDate = new Date(Date.UTC(year, monthNumber, 1)).toISOString().slice(0, 10);
+      const { data: expenseRows, error: expenseError } = await supabase
+        .from("transactions").select("amount,category")
+        .eq("user_id", user.id).eq("type", "expense")
+        .gte("date", month + "-01").lt("date", nextMonthDate);
+      if (expenseError) throw expenseError;
+      const spent = (expenseRows || []).filter(item => normalizeCategory(item.category) === normalizeCategory(category))
+        .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+      const limit = Number(budget.amount);
+      const percent = limit > 0 ? spent / limit * 100 : 0;
+      const monthLabel = new Date(month + "-01T00:00:00").toLocaleDateString(undefined, { month: "long", year: "numeric" });
+      const categoryKey = normalizeCategory(category).replace(/[^a-z0-9]+/g, "-");
+      const alerts = [];
+      if (percent >= 80) alerts.push({
+        threshold: "80",
+        title: "Budget almost used",
+        message: `${category} has reached ${Math.round(percent)}% of its ${monthLabel} budget. You've spent ${money(spent, currency)} of ${money(limit, currency)}.`,
+        type: "warning"
+      });
+      if (percent > 100) alerts.push({
+        threshold: "over",
+        title: "Budget limit exceeded",
+        message: `${category} is over its ${monthLabel} budget by ${money(spent - limit, currency)}. Total spending is ${money(spent, currency)} against a ${money(limit, currency)} limit.`,
+        type: "error"
+      });
+
+      for (const alert of alerts) {
+        const dedupeKey = `budget:${month}:${categoryKey}:${alert.threshold}`;
+        const { data: existing, error: existingError } = await supabase.from("notifications")
+          .select("id").eq("user_id", user.id).eq("dedupe_key", dedupeKey).maybeSingle();
+        if (existingError) throw existingError;
+        if (existing) continue;
+        const { data: created, error: insertError } = await supabase.from("notifications").insert({
+          user_id: user.id,
+          title: alert.title,
+          message: alert.message,
+          type: alert.type,
+          dedupe_key: dedupeKey,
+          metadata: { category, month, spent, budget: limit, threshold: alert.threshold }
+        }).select().single();
+        if (insertError) {
+          // A second tab may have created the same alert at nearly the same time.
+          if (insertError.code === "23505") continue;
+          throw insertError;
+        }
+        setNotifications(current => [created, ...current.filter(item => item.id !== created.id)].slice(0, 30));
+      }
+    } catch (error) {
+      setCloudError(error.message || "Could not create a budget notification.");
+    }
+  };
+
   const saveBudget = (e) => {
     e.preventDefault();
     const category = budgetForm.category.trim();
@@ -246,15 +308,19 @@ export default function App() {
     const save = async () => {
       setSaving(true); setCloudError("");
       try {
+        let savedBudget;
         if (editingBudgetId) {
           const { data, error } = await supabase.from("budgets").update({ month: budgetMonth, category, amount: Number(budgetForm.amount) }).eq("id", editingBudgetId).select().single();
           if (error) throw error;
+          savedBudget = data;
           setBudgets(current => current.map(b => b.id === editingBudgetId ? { id: data.id, month: data.month, category: data.category, amount: Number(data.amount) } : b));
         } else {
           const { data, error } = await supabase.from("budgets").insert({ user_id: user.id, month: budgetMonth, category, amount: Number(budgetForm.amount) }).select().single();
           if (error) throw error;
+          savedBudget = data;
           setBudgets(current => [...current, { id: data.id, month: data.month, category: data.category, amount: Number(data.amount) }]);
         }
+        await createBudgetThresholdNotifications(savedBudget.category, savedBudget.month);
         setBudgetForm({ category: "Food & groceries", amount: "" });
         setEditingBudgetId(null); setShowBudgetForm(false);
       } catch (error) { setCloudError(error.message); }
@@ -457,6 +523,7 @@ export default function App() {
         if (error) throw error;
         setTransactions(current => [{ ...payload, id: data.id }, ...current]);
       }
+      if (payload.type === "expense") await createBudgetThresholdNotifications(payload.category, String(payload.date).slice(0, 7));
       closeTransactionForm();
     } catch (error) { setCloudError(error.message); }
     finally { setSaving(false); }
