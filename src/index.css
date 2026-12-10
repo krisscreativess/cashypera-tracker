@@ -25,3 +25,16 @@
 
 .goal-card-actions{display:flex;align-items:center;gap:10px}.goal-card-actions .text-button{font-size:10px;padding:5px 2px}.transaction-modal input:disabled{background:#f5f6f9;color:#9299a6;cursor:not-allowed}
 @media(max-width:420px){.goal-card-actions{gap:6px}}
+
+.savings-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid #edf0f4}
+.savings-actions .primary-button,.savings-actions .outline-button{min-height:34px;padding:8px 11px;font-size:12px}
+.savings-actions .text-button{font-size:12px;margin-left:auto}
+.savings-actions button:disabled{opacity:.45;cursor:not-allowed}
+.savings-history{margin-top:14px;padding:13px;background:#f8f9fc;border:1px solid #edf0f4;border-radius:12px}
+.savings-history>strong{display:block;font-size:13px;margin-bottom:10px}
+.savings-history-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px solid #e9edf3}
+.savings-history-row>div{display:flex;flex-direction:column;gap:3px;min-width:0}
+.savings-history-row>div strong{font-size:12px}
+.savings-history-row>div span{font-size:11px;color:#7a8290;overflow-wrap:anywhere}
+.savings-history-row>strong{font-size:12px;white-space:nowrap}
+@media(max-width:480px){.savings-actions{gap:6px}.savings-actions .text-button{margin-left:0}.savings-actions .primary-button,.savings-actions .outline-button{flex:1;justify-content:center}}
