@@ -47,7 +47,6 @@ export default function App() {
   const [mobileNav, setMobileNav] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [notificationActionBusy, setNotificationActionBusy] = useState(false);
   const [query, setQuery] = useState("");
   const [form, setForm] = useState({ title: "", category: "Other", amount: "", type: "expense", date: new Date().toISOString().slice(0, 10) });
@@ -485,7 +484,7 @@ export default function App() {
             <button type="button" className="notification-mark-all" onClick={markAllNotificationsRead} disabled={notificationActionBusy || unreadNotificationCount === 0}><CheckCheck size={14}/> Mark all read</button>
           </div>
           <div className="notification-list">
-            {notificationsLoading ? <p className="notification-empty">Loading notifications...</p> : notifications.length === 0 ? <div className="notification-empty"><Bell size={22}/><strong>No notifications yet</strong><span>Updates about your budgets and savings will appear here.</span></div> : notifications.map(item => <button type="button" key={item.id} className={`notification-item ${item.read_at ? "read" : "unread"}`} onClick={() => markNotificationRead(item)} disabled={notificationActionBusy}>
+            {notifications.length === 0 ? <div className="notification-empty"><Bell size={22}/><strong>No notifications yet</strong><span>Updates about your budgets and savings will appear here.</span></div> : notifications.map(item => <button type="button" key={item.id} className={`notification-item ${item.read_at ? "read" : "unread"}`} onClick={() => markNotificationRead(item)} disabled={notificationActionBusy}>
               <span className={`notification-type-dot ${item.type || "info"}`}/>
               <span className="notification-item-copy"><strong>{item.title}</strong><span>{item.message}</span><small>{item.created_at ? new Date(item.created_at).toLocaleString() : "Recently"}</small></span>
               {!item.read_at && <i className="notification-unread-dot"/>}
