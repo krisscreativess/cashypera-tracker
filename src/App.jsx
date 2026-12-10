@@ -3,14 +3,6 @@ import { useAuth } from "./AuthGate.jsx";
 import { supabase } from "./lib/supabase.js";
 import { Wallet, LayoutDashboard, ArrowLeftRight, PiggyBank, ChartNoAxesCombined, Settings, Plus, Search, Bell, ChevronDown, TrendingUp, TrendingDown, CircleDollarSign, Menu, X, ArrowUpRight, ArrowDownLeft, MoreHorizontal } from "lucide-react";
 
-const initialTransactions = [
-  { id: 1, title: "Monthly salary", category: "Salary", date: "2026-12-01", amount: 4200, type: "income" },
-  { id: 2, title: "Grocery shopping", category: "Food & groceries", date: "2026-12-02", amount: 86.4, type: "expense" },
-  { id: 3, title: "Internet bill", category: "Bills & utilities", date: "2026-12-03", amount: 45, type: "expense" },
-  { id: 4, title: "Freelance project", category: "Side income", date: "2026-12-04", amount: 650, type: "income" },
-  { id: 5, title: "Coffee with friends", category: "Food & groceries", date: "2026-12-04", amount: 18.5, type: "expense" },
-];
-
 const navItems = [
   { label: "Dashboard", icon: LayoutDashboard },
   { label: "Transactions", icon: ArrowLeftRight },
@@ -23,116 +15,6 @@ const navItems = [
 
 const money = (amount, currency) => new Intl.NumberFormat(undefined, { style: "currency", currency, maximumFractionDigits: new Intl.NumberFormat(undefined, { style: "currency", currency }).resolvedOptions().maximumFractionDigits }).format(amount);
 
-
-function readLocalArray(key) {
-  try {
-    const value = JSON.parse(localStorage.getItem(key) || "[]");
-    return Array.isArray(value) ? value : [];
-  } catch {
-    return [];
-  }
-}
-
-function AccountDataImport() {
-  const { user, configured } = useAuth();
-  const [status, setStatus] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  if (!configured || !user || user.email?.toLowerCase() !== "krisscreativess@gmail.com") return null;
-
-  const transactions = readLocalArray("cashypera-transactions");
-  const goals = readLocalArray("cashypera-savings");
-  const budgets = readLocalArray("cashypera-budgets");
-  const activityCount = goals.reduce((sum, goal) => sum + (Array.isArray(goal.history) ? goal.history.length : 0), 0);
-  const total = transactions.length + goals.length + budgets.length + activityCount;
-  const marker = "cashypera-imported:" + user.id;
-  if (localStorage.getItem(marker)) return null;
-  if (total === 0) return null;
-
-  async function importData() {
-    if (busy) return;
-    const confirmed = window.confirm(
-      "Import all " + total + " records currently in this browser into krisscreativess@gmail.com? This includes " +
-      transactions.length + " transactions, " + goals.length + " savings goals, " + activityCount +
-      " savings activities, and " + budgets.length + " budgets. The local copy will be kept."
-    );
-    if (!confirmed) return;
-    setBusy(true);
-    setError("");
-    setStatus("Checking the destination account...");
-    const transactionRows = transactions.map(item => ({
-      id: crypto.randomUUID(), user_id: user.id, title: String(item.title || "Untitled"),
-      category: String(item.category || "Other"), date: item.date, amount: Number(item.amount),
-      type: item.type === "income" ? "income" : "expense"
-    }));
-    const goalIdMap = new Map();
-    const goalRows = goals.map(goal => {
-      const id = crypto.randomUUID();
-      goalIdMap.set(String(goal.id), id);
-      return {
-        id, user_id: user.id, name: String(goal.name || "Savings goal"),
-        target: Number(goal.target || 0), saved: Number(goal.saved || 0),
-        target_date: goal.date || null
-      };
-    });
-    const activityRows = goals.flatMap(goal => (Array.isArray(goal.history) ? goal.history : []).map(entry => ({
-      id: crypto.randomUUID(), user_id: user.id, goal_id: goalIdMap.get(String(goal.id)),
-      type: entry.type === "withdrawal" ? "withdrawal" : "contribution",
-      amount: Number(entry.amount), date: entry.date, note: String(entry.note || "")
-    })));
-    const budgetRows = budgets.map(item => ({
-      id: crypto.randomUUID(), user_id: user.id, month: item.month,
-      category: String(item.category || "Other"), amount: Number(item.amount)
-    }));
-    const allRows = [...transactionRows, ...goalRows, ...activityRows, ...budgetRows];
-    const inserted = [];
-    try {
-      const tables = ["transactions", "savings_goals", "savings_activities", "budgets"];
-      for (const table of tables) {
-        const { count, error: checkError } = await supabase.from(table).select("id", { count: "exact", head: true });
-        if (checkError) throw checkError;
-        if ((count || 0) > 0) throw new Error("The destination account already contains data in " + table + ". Nothing was imported. Please stop here so existing cloud records are not mixed or duplicated.");
-      }
-      const batches = [
-        ["transactions", transactionRows],
-        ["savings_goals", goalRows],
-        ["budgets", budgetRows],
-        ["savings_activities", activityRows]
-      ];
-      for (const [table, rows] of batches) {
-        if (!rows.length) continue;
-        setStatus("Importing " + table.replaceAll("_", " ") + "...");
-        const { error: insertError } = await supabase.from(table).insert(rows);
-        if (insertError) throw insertError;
-        inserted.push([table, rows.map(row => row.id)]);
-      }
-      for (const [table, rows] of batches) {
-        if (!rows.length) continue;
-        const { count, error: verifyError } = await supabase.from(table).select("id", { count: "exact", head: true });
-        if (verifyError) throw verifyError;
-        if ((count || 0) !== rows.length) throw new Error("Verification did not match for " + table + ". Please contact support before trying again.");
-      }
-      localStorage.setItem(marker, new Date().toISOString());
-      setStatus("Import complete. " + total + " records were copied to this account. Your browser copy was kept unchanged.");
-    } catch (err) {
-      for (const [table, ids] of inserted.reverse()) {
-        try { await supabase.from(table).delete().in("id", ids); } catch (cleanupError) { console.error("Import cleanup failed:", cleanupError); }
-      }
-      setError(err.message || "The import could not be completed.");
-      setStatus("");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return <section style={{margin:"16px 24px 0",padding:"18px 20px",border:"1px solid #B9A7FF",borderRadius:16,background:"#F7F4FF",color:"#1F2A44"}}>
-    <strong style={{display:"block",marginBottom:6}}>One-time data import for krisscreativess@gmail.com</strong>
-    <p style={{margin:"0 0 12px",fontSize:14}}>This browser currently contains {transactions.length} transactions, {goals.length} savings goals, {activityCount} savings activities, and {budgets.length} budgets. Import them into your main account. Your local copy will not be deleted.</p>
-    <button type="button" className="primary-button" onClick={importData} disabled={busy}>{busy ? "Importing..." : "Import current browser data"}</button>
-    {status && <p role="status" style={{margin:"10px 0 0",fontSize:13}}>{status}</p>}
-    {error && <p role="alert" style={{margin:"10px 0 0",fontSize:13,color:"#B42318"}}>{error}</p>}
-  </section>;
-}
 
 export default function App() {
   const { user, configured } = useAuth();
@@ -211,7 +93,10 @@ export default function App() {
           id: item.id, month: item.month, category: item.category, amount: Number(item.amount)
         })));
         if (settingsResult.data?.currency) setCurrency(settingsResult.data.currency);
-        else await supabase.from("user_settings").upsert({ user_id: user.id, currency: "USD" }, { onConflict: "user_id" });
+        else {
+          const { error: settingsError } = await supabase.from("user_settings").upsert({ user_id: user.id, currency: "USD" }, { onConflict: "user_id" });
+          if (settingsError) throw settingsError;
+        }
       } catch (error) {
         if (activeLoad) setCloudError(error.message || "Could not load your cloud data. Please refresh and try again.");
       } finally {
@@ -368,10 +253,7 @@ export default function App() {
       } catch (error) { setCloudError(error.message); }
       finally { setSaving(false); }
     };
-    save(); return;
-    setBudgetForm({ category: "Food & groceries", amount: "" });
-    setEditingBudgetId(null);
-    setShowBudgetForm(false);
+    save();
   };
   const editBudget = (budget) => {
     setBudgetForm({ category: budget.category, amount: String(budget.amount) });
@@ -464,10 +346,10 @@ export default function App() {
         ...item, saved: Math.max(0, nextSaved),
         history: editingEntry ? history.map(oldEntry => oldEntry.id === editingEntry.id ? entry : oldEntry) : [...history, entry]
       } : item));
+      setSavingsActivity(null);
+      setSavingsActivityForm({ amount: "", date: new Date().toISOString().slice(0, 10), note: "" });
     } catch (error) { setCloudError(error.message); }
     finally { setSaving(false); }
-    setSavingsActivity(null);
-    setSavingsActivityForm({ amount: "", date: new Date().toISOString().slice(0, 10), note: "" });
   };
   const deleteSavingsActivity = async (goal, entry) => {
     if (!window.confirm("Delete this savings activity? The goal balance will be adjusted automatically.")) return;
@@ -487,7 +369,8 @@ export default function App() {
         const { error } = await supabase.from(table).delete().eq("user_id", user.id);
         if (error) throw error;
       }
-      await supabase.from("user_settings").upsert({ user_id: user.id, currency: "USD" }, { onConflict: "user_id" });
+      const { error: settingsError } = await supabase.from("user_settings").upsert({ user_id: user.id, currency: "USD" }, { onConflict: "user_id" });
+      if (settingsError) throw settingsError;
       setTransactions([]); setSavingsGoals([]); setBudgets([]);
       setCurrency("USD");
     setBudgetMonth(new Date().toISOString().slice(0, 7));
@@ -553,7 +436,7 @@ export default function App() {
     {mobileNav && <button className="scrim" aria-label="Close menu" onClick={() => setMobileNav(false)}/>}
     <main className="main-content">
       <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setMobileNav(true)}><Menu/></button><div><span className="eyebrow">YOUR MONEY, MADE CLEAR</span><h1>{active}</h1></div></div><div className="top-actions"><label className="currency-select"><span>Currency</span><select value={currency} onChange={e => setCurrency(e.target.value)}><option value="USD">USD $</option><option value="PHP">PHP ₱</option><option value="EUR">EUR €</option><option value="GBP">GBP £</option><option value="JPY">JPY ¥</option><option value="AUD">AUD $</option><option value="CAD">CAD $</option><option value="SGD">SGD $</option></select><ChevronDown size={14}/></label><button className="icon-button" aria-label="Notifications"><Bell size={18}/><i/></button><div className="avatar top-avatar">KC</div></div></header>\n      {cloudError && <div role="alert" className="auth-message error" style={{margin:"12px 24px"}}>{cloudError}</div>}
-      <AccountDataImport/>
+
       <section className="welcome-row"><div><p className="muted">{active === "Dashboard" ? "Here's what's happening with your money." : active === "Transactions" ? "Review and manage your income and expenses." : active === "Income" ? "Track your monthly earnings and yearly financial picture." : active === "Reports" ? "Understand your cash flow and spending patterns." : "Manage your money with clarity."}</p></div>{active === "Transactions" && <div className="add-menu-wrap"><button className="primary-button" onClick={() => setShowAddMenu(!showAddMenu)}><Plus size={17}/> Add <ChevronDown size={14}/></button>{showAddMenu && <div className="add-menu"><button onClick={() => {setEditingTransactionId(null);setForm({ title: "", category: "Other", amount: "", type: "expense", date: new Date().toISOString().slice(0, 10) });setShowForm(true);setShowAddMenu(false);}}><ArrowLeftRight size={16}/> Transaction</button><button onClick={() => {setShowBudgetForm(true);setEditingBudgetId(null);setBudgetForm({category:budgetCategories[0],amount:""});setShowAddMenu(false);}}><CircleDollarSign size={16}/> Budget</button><button onClick={() => {setShowSavingsForm(true);setShowAddMenu(false);}}><PiggyBank size={16}/> Savings goal</button></div>}</div>}</section>
       {active === "Dashboard" ? <>
         <section className="summary-grid">
