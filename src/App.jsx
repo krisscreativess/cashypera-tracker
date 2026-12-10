@@ -85,6 +85,7 @@ function AccountDataImport() {
       category: String(item.category || "Other"), amount: Number(item.amount)
     }));
     const allRows = [...transactionRows, ...goalRows, ...activityRows, ...budgetRows];
+    const inserted = [];
     try {
       const tables = ["transactions", "savings_goals", "savings_activities", "budgets"];
       for (const table of tables) {
@@ -92,7 +93,6 @@ function AccountDataImport() {
         if (checkError) throw checkError;
         if ((count || 0) > 0) throw new Error("The destination account already contains data in " + table + ". Nothing was imported. Please stop here so existing cloud records are not mixed or duplicated.");
       }
-      const inserted = [];
       const batches = [
         ["transactions", transactionRows],
         ["savings_goals", goalRows],
@@ -115,6 +115,9 @@ function AccountDataImport() {
       localStorage.setItem(marker, new Date().toISOString());
       setStatus("Import complete. " + total + " records were copied to this account. Your browser copy was kept unchanged.");
     } catch (err) {
+      for (const [table, ids] of inserted.reverse()) {
+        try { await supabase.from(table).delete().in("id", ids); } catch (cleanupError) { console.error("Import cleanup failed:", cleanupError); }
+      }
       setError(err.message || "The import could not be completed.");
       setStatus("");
     } finally {
