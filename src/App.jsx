@@ -23,6 +23,10 @@ export default function App() {
   const [cloudLoading, setCloudLoading] = useState(Boolean(configured && user));
   const [cloudError, setCloudError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [hasAdFree, setHasAdFree] = useState(false);
+  const [paymentBusy, setPaymentBusy] = useState(false);
+  const [paymentError, setPaymentError] = useState("");
+  const [paymentNotice, setPaymentNotice] = useState("");
   const [active, setActive] = useState("Dashboard");
   const [incomeView, setIncomeView] = useState("monthly");
   const [incomeMonth, setIncomeMonth] = useState(new Date().toISOString().slice(0, 7));
@@ -112,6 +116,57 @@ export default function App() {
     }
     loadAccountData();
     return () => { activeLoad = false; };
+  }, [configured, user?.id]);
+
+  useEffect(() => {
+    if (!configured || !user) { setHasAdFree(false); return; }
+    let alive = true;
+    supabase.from("user_entitlements").select("is_active, product").eq("user_id", user.id).maybeSingle()
+      .then(({ data, error }) => { if (!alive) return; if (error) setPaymentError("Unable to check your upgrade status."); else setHasAdFree(Boolean(data?.is_active && data?.product === "ad_free_lifetime")); });
+    return () => { alive = false; };
+  }, [configured, user?.id]);
+
+  const startAdFreeCheckout = async () => {
+    if (!user || paymentBusy || hasAdFree) return;
+    setPaymentBusy(true); setPaymentError(""); setPaymentNotice("");
+    try {
+      const { data, error } = await supabase.functions.invoke("paypal-checkout", { body: { action: "create-order" } });
+      if (error) throw error;
+      if (!data?.approvalUrl) throw new Error(data?.error || "PayPal checkout could not be started.");
+      window.location.assign(data.approvalUrl);
+    } catch (error) {
+      setPaymentError(error.message || "Unable to start PayPal checkout. Please try again.");
+      setPaymentBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!configured || !user) return;
+    const params = new URLSearchParams(window.location.search);
+    const paymentState = params.get("paypal");
+    const orderId = params.get("token");
+    if (paymentState === "cancelled") {
+      setPaymentNotice("Checkout was cancelled. No payment was captured.");
+      window.history.replaceState({}, "", window.location.pathname);
+      return;
+    }
+    if (paymentState !== "success" || !orderId) return;
+    let alive = true;
+    setPaymentBusy(true); setPaymentError(""); setPaymentNotice("Verifying your PayPal payment…");
+    supabase.functions.invoke("paypal-checkout", { body: { action: "capture-order", orderId } })
+      .then(async ({ data, error }) => {
+        if (error) throw error;
+        if (!data?.success) throw new Error(data?.error || "PayPal has not confirmed this payment.");
+        const { data: entitlement, error: entitlementError } = await supabase.from("user_entitlements").select("is_active, product").eq("user_id", user.id).maybeSingle();
+        if (entitlementError) throw entitlementError;
+        if (!alive) return;
+        setHasAdFree(Boolean(entitlement?.is_active && entitlement?.product === "ad_free_lifetime"));
+        setPaymentNotice("Payment verified. Your lifetime Ad-Free upgrade is active on this account.");
+        window.history.replaceState({}, "", window.location.pathname);
+      })
+      .catch(error => { if (alive) setPaymentError(error.message || "We couldn't verify the payment. Please contact support before trying again."); })
+      .finally(() => { if (alive) setPaymentBusy(false); });
+    return () => { alive = false; };
   }, [configured, user?.id]);
 
   useEffect(() => {
@@ -566,7 +621,7 @@ export default function App() {
       <div className="brand"><div className="brand-mark"><Wallet size={22}/></div><div><strong>CashyPera</strong><small>by Kris Creatives</small></div><button className="mobile-close" onClick={() => setMobileNav(false)}><X/></button></div>
       <div className="workspace-label">WORKSPACE</div>
       <nav>{navItems.map(item => <button key={item.label} className={active === item.label ? "nav-item active" : "nav-item"} onClick={() => {setActive(item.label);setMobileNav(false);}}><item.icon size={18}/><span>{item.label}</span>{item.label === "Transactions" && <span className="nav-count">{transactions.length}</span>}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="upgrade-card"><div className="upgrade-icon">✦</div><strong>Make room for more</strong><p>Go ad-free with a one-time upgrade.</p><button onClick={() => alert("Ad-Free upgrade checkout will be connected in a future release.")}>Explore Ad-Free <ArrowUpRight size={14}/></button></div><div className="profile"><div className="avatar">KC</div><div><strong>Kris Creatives</strong><small>Personal workspace</small></div><MoreHorizontal size={19}/></div></div>
+      <div className="sidebar-bottom"><div className="upgrade-card"><div className="upgrade-icon">✦</div><strong>{hasAdFree ? "Ad-Free is active" : "Make room for more"}</strong><p>{hasAdFree ? "Your lifetime upgrade is linked to this account." : "Lifetime Ad-Free access · one-time $2 USD payment."}</p><button disabled={hasAdFree || paymentBusy} onClick={startAdFreeCheckout}>{hasAdFree ? "Upgrade active" : paymentBusy ? "Please wait…" : "Upgrade for $2"} <ArrowUpRight size={14}/></button>{paymentError && <small role="alert">{paymentError}</small>}{paymentNotice && <small role="status">{paymentNotice}</small>}</div><div className="profile"><div className="avatar">KC</div><div><strong>Kris Creatives</strong><small>Personal workspace</small></div><MoreHorizontal size={19}/></div></div>
     </aside>
     {mobileNav && <button className="scrim" aria-label="Close menu" onClick={() => setMobileNav(false)}/>}
     <main className="main-content">
