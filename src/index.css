@@ -22,3 +22,6 @@
 
 .dashboard-savings-panel{margin-top:16px}.dashboard-savings-total{display:flex;justify-content:space-between;align-items:center;padding:13px 0 15px;border-bottom:1px solid #f0f1f5;color:#858d9b;font-size:11px}.dashboard-savings-total strong{font:800 18px Manrope;color:#30384a}.dashboard-goals-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 24px;padding:16px 0}.dashboard-goal-row{min-width:0}.dashboard-goal-heading,.dashboard-goal-foot{display:flex;justify-content:space-between;align-items:center;gap:8px}.dashboard-goal-heading{margin-bottom:9px}.dashboard-goal-heading strong{font-size:11px;color:#3e4658;overflow-wrap:anywhere}.dashboard-goal-heading span,.dashboard-goal-foot{font-size:10px;color:#858d9b}.dashboard-goal-foot{margin-top:7px}.dashboard-savings-panel>.outline-button{margin-top:4px}
 @media(max-width:600px){.dashboard-goals-list{grid-template-columns:1fr;gap:15px}.dashboard-goal-heading{align-items:flex-start;flex-direction:column;gap:4px}}
+
+.goal-card-actions{display:flex;align-items:center;gap:10px}.goal-card-actions .text-button{font-size:10px;padding:5px 2px}.transaction-modal input:disabled{background:#f5f6f9;color:#9299a6;cursor:not-allowed}
+@media(max-width:420px){.goal-card-actions{gap:6px}}
