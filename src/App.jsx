@@ -135,6 +135,7 @@ function AccountDataImport() {
 }
 
 export default function App() {
+  const { user, configured } = useAuth();
   const [currency, setCurrency] = useState("USD");
   const [transactions, setTransactions] = useState(() => {
     try { return JSON.parse(localStorage.getItem("cashypera-transactions")) || initialTransactions; }
@@ -424,6 +425,18 @@ export default function App() {
     localStorage.setItem("cashypera-transactions", JSON.stringify(next));
     closeTransactionForm();
   };
+
+  if (configured && user && user.email?.toLowerCase() !== "krisscreativess@gmail.com") {
+    return <div style={{minHeight:"100vh",display:"grid",placeItems:"center",padding:24,background:"#F7F7F7",color:"#1F2A44"}}>
+      <section style={{width:"min(100%,480px)",padding:28,border:"1px solid #E5E5E5",borderRadius:20,background:"#fff",boxShadow:"0 12px 36px rgba(31,42,68,.08)"}}>
+        <div style={{fontSize:12,fontWeight:700,letterSpacing:1.2,color:"#FF6B6B"}}>CASHYPERA TRACKER</div>
+        <h1 style={{fontSize:24,margin:"10px 0"}}>Account data protection</h1>
+        <p style={{lineHeight:1.6}}>Cloud sync and separate account storage are not finished yet. To prevent another account from seeing the browser's shared financial records, access is temporarily paused for this account.</p>
+        <p style={{lineHeight:1.6,fontSize:14}}>Signed in as: <strong>{user.email}</strong></p>
+        <p style={{lineHeight:1.6,fontSize:14}}>Please sign out and use your main account, <strong>krisscreativess@gmail.com</strong>, until account isolation is completed. Your existing browser data has not been deleted.</p>
+      </section>
+    </div>;
+  }
 
   return <div className="app-shell">
     <aside className={`sidebar ${mobileNav ? "open" : ""}`}>
