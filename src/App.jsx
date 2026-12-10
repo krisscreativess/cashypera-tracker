@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "./AuthGate.jsx";
 import { supabase } from "./lib/supabase.js";
-import { Wallet, LayoutDashboard, ArrowLeftRight, PiggyBank, ChartNoAxesCombined, Settings, Plus, Search, Bell, ChevronDown, TrendingUp, TrendingDown, CircleDollarSign, Menu, X, ArrowUpRight, ArrowDownLeft, MoreHorizontal } from "lucide-react";
+import { Wallet, LayoutDashboard, ArrowLeftRight, PiggyBank, ChartNoAxesCombined, Settings, Plus, Search, Bell, ChevronDown, TrendingUp, TrendingDown, CircleDollarSign, Menu, X, ArrowUpRight, ArrowDownLeft, MoreHorizontal, CheckCheck } from "lucide-react";
 
 const navItems = [
   { label: "Dashboard", icon: LayoutDashboard },
@@ -45,6 +45,10 @@ export default function App() {
   const [editingBudgetId, setEditingBudgetId] = useState(null);
   const [budgetForm, setBudgetForm] = useState({ category: "Food & groceries", amount: "" });
   const [mobileNav, setMobileNav] = useState(false);
+  const [notifications, setNotifications] = useState([]);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [notificationActionBusy, setNotificationActionBusy] = useState(false);
   const [query, setQuery] = useState("");
   const [form, setForm] = useState({ title: "", category: "Other", amount: "", type: "expense", date: new Date().toISOString().slice(0, 10) });
 
@@ -55,6 +59,7 @@ export default function App() {
       setTransactions([]);
       setSavingsGoals([]);
       setBudgets([]);
+      setNotifications([]);
       setCloudLoading(false);
       return () => { activeLoad = false; };
     }
@@ -64,15 +69,17 @@ export default function App() {
       setTransactions([]);
       setSavingsGoals([]);
       setBudgets([]);
+      setNotifications([]);
       try {
-        const [txResult, goalResult, activityResult, budgetResult, settingsResult] = await Promise.all([
+        const [txResult, goalResult, activityResult, budgetResult, settingsResult, notificationResult] = await Promise.all([
           supabase.from("transactions").select("*").order("date", { ascending: false }),
           supabase.from("savings_goals").select("*").order("created_at", { ascending: false }),
           supabase.from("savings_activities").select("*").order("date", { ascending: false }),
           supabase.from("budgets").select("*").order("month", { ascending: false }),
-          supabase.from("user_settings").select("*").maybeSingle()
+          supabase.from("user_settings").select("*").maybeSingle(),
+          supabase.from("notifications").select("*").order("created_at", { ascending: false }).limit(30)
         ]);
-        for (const result of [txResult, goalResult, activityResult, budgetResult, settingsResult]) {
+        for (const result of [txResult, goalResult, activityResult, budgetResult, settingsResult, notificationResult]) {
           if (result.error) throw result.error;
         }
         if (!activeLoad) return;
@@ -92,6 +99,7 @@ export default function App() {
         setBudgets((budgetResult.data || []).map(item => ({
           id: item.id, month: item.month, category: item.category, amount: Number(item.amount)
         })));
+        setNotifications(notificationResult.data || []);
         if (settingsResult.data?.currency) setCurrency(settingsResult.data.currency);
         else {
           const { error: settingsError } = await supabase.from("user_settings").upsert({ user_id: user.id, currency: "USD" }, { onConflict: "user_id" });
@@ -386,6 +394,38 @@ export default function App() {
     } catch (error) { setCloudError(error.message); }
     finally { setSaving(false); }
   };
+  const unreadNotificationCount = notifications.filter(item => !item.read_at).length;
+  const markNotificationRead = async (notification) => {
+    if (notification.read_at || !user?.id) return;
+    setNotificationActionBusy(true);
+    try {
+      const readAt = new Date().toISOString();
+      const { data, error } = await supabase.from("notifications").update({ read_at: readAt })
+        .eq("id", notification.id).eq("user_id", user.id).select().single();
+      if (error) throw error;
+      setNotifications(current => current.map(item => item.id === data.id ? data : item));
+    } catch (error) {
+      setCloudError(error.message || "Could not update this notification.");
+    } finally {
+      setNotificationActionBusy(false);
+    }
+  };
+  const markAllNotificationsRead = async () => {
+    if (!user?.id || unreadNotificationCount === 0) return;
+    setNotificationActionBusy(true);
+    try {
+      const readAt = new Date().toISOString();
+      const { error } = await supabase.from("notifications").update({ read_at: readAt })
+        .eq("user_id", user.id).is("read_at", null);
+      if (error) throw error;
+      setNotifications(current => current.map(item => item.read_at ? item : { ...item, read_at: readAt }));
+    } catch (error) {
+      setCloudError(error.message || "Could not mark notifications as read.");
+    } finally {
+      setNotificationActionBusy(false);
+    }
+  };
+
   const openEditTransaction = (transaction) => {
     setForm({ title: transaction.title || "", category: transaction.category || "Other", amount: String(transaction.amount ?? ""), type: transaction.type || "expense", date: transaction.date || new Date().toISOString().slice(0, 10) });
     setEditingTransactionId(transaction.id);
@@ -435,7 +475,25 @@ export default function App() {
     </aside>
     {mobileNav && <button className="scrim" aria-label="Close menu" onClick={() => setMobileNav(false)}/>}
     <main className="main-content">
-      <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setMobileNav(true)}><Menu/></button><div><span className="eyebrow">YOUR MONEY, MADE CLEAR</span><h1>{active}</h1></div></div><div className="top-actions"><label className="currency-select"><span>Currency</span><select value={currency} onChange={e => setCurrency(e.target.value)}><option value="USD">USD $</option><option value="PHP">PHP ₱</option><option value="EUR">EUR €</option><option value="GBP">GBP £</option><option value="JPY">JPY ¥</option><option value="AUD">AUD $</option><option value="CAD">CAD $</option><option value="SGD">SGD $</option></select><ChevronDown size={14}/></label><button className="icon-button" aria-label="Notifications"><Bell size={18}/><i/></button><div className="avatar top-avatar">KC</div></div></header>
+      <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setMobileNav(true)}><Menu/></button><div><span className="eyebrow">YOUR MONEY, MADE CLEAR</span><h1>{active}</h1></div></div><div className="top-actions"><label className="currency-select"><span>Currency</span><select value={currency} onChange={e => setCurrency(e.target.value)}><option value="USD">USD $</option><option value="PHP">PHP ₱</option><option value="EUR">EUR €</option><option value="GBP">GBP £</option><option value="JPY">JPY ¥</option><option value="AUD">AUD $</option><option value="CAD">CAD $</option><option value="SGD">SGD $</option></select><ChevronDown size={14}/></label><div className="notification-center">
+        <button className="icon-button notification-trigger" type="button" aria-label={`Notifications, ${unreadNotificationCount} unread`} aria-expanded={notificationsOpen} onClick={() => setNotificationsOpen(open => !open)}>
+          <Bell size={18}/>{unreadNotificationCount > 0 && <span className="notification-count">{unreadNotificationCount > 99 ? "99+" : unreadNotificationCount}</span>}
+        </button>
+        {notificationsOpen && <section className="notification-popover" aria-label="Notification center">
+          <div className="notification-popover-heading">
+            <div><strong>Notifications</strong><span>{unreadNotificationCount ? `${unreadNotificationCount} unread` : "You're all caught up"}</span></div>
+            <button type="button" className="notification-mark-all" onClick={markAllNotificationsRead} disabled={notificationActionBusy || unreadNotificationCount === 0}><CheckCheck size={14}/> Mark all read</button>
+          </div>
+          <div className="notification-list">
+            {notificationsLoading ? <p className="notification-empty">Loading notifications...</p> : notifications.length === 0 ? <div className="notification-empty"><Bell size={22}/><strong>No notifications yet</strong><span>Updates about your budgets and savings will appear here.</span></div> : notifications.map(item => <button type="button" key={item.id} className={`notification-item ${item.read_at ? "read" : "unread"}`} onClick={() => markNotificationRead(item)} disabled={notificationActionBusy}>
+              <span className={`notification-type-dot ${item.type || "info"}`}/>
+              <span className="notification-item-copy"><strong>{item.title}</strong><span>{item.message}</span><small>{item.created_at ? new Date(item.created_at).toLocaleString() : "Recently"}</small></span>
+              {!item.read_at && <i className="notification-unread-dot"/>}
+            </button>)}
+          </div>
+          <div className="notification-popover-footer">Showing your 30 most recent notifications</div>
+        </section>}
+      </div><div className="avatar top-avatar">KC</div></div></header>
       {cloudError && <div role="alert" className="auth-message error" style={{margin:"12px 24px"}}>{cloudError}</div>}
 
       <section className="welcome-row"><div><p className="muted">{active === "Dashboard" ? "Here's what's happening with your money." : active === "Transactions" ? "Review and manage your income and expenses." : active === "Income" ? "Track your monthly earnings and yearly financial picture." : active === "Reports" ? "Understand your cash flow and spending patterns." : "Manage your money with clarity."}</p></div>{active === "Transactions" && <div className="add-menu-wrap"><button className="primary-button" onClick={() => setShowAddMenu(!showAddMenu)}><Plus size={17}/> Add <ChevronDown size={14}/></button>{showAddMenu && <div className="add-menu"><button onClick={() => {setEditingTransactionId(null);setForm({ title: "", category: "Other", amount: "", type: "expense", date: new Date().toISOString().slice(0, 10) });setShowForm(true);setShowAddMenu(false);}}><ArrowLeftRight size={16}/> Transaction</button><button onClick={() => {setShowBudgetForm(true);setEditingBudgetId(null);setBudgetForm({category:budgetCategories[0],amount:""});setShowAddMenu(false);}}><CircleDollarSign size={16}/> Budget</button><button onClick={() => {setShowSavingsForm(true);setShowAddMenu(false);}}><PiggyBank size={16}/> Savings goal</button></div>}</div>}</section>
